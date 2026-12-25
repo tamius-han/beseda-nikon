@@ -1,0 +1,38 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://DesktopWarning.cs" id="1"]
+
+[sub_resource type="Theme" id="theme"]
+default_font_size = 28
+
+[node name="DesktopWarning" type="CenterContainer"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+theme = SubResource("theme")
+script = ExtResource("1")
+mouse_filter = 2
+
+[node name="Panel" type="PanelContainer" parent="."]
+layout_mode = 2
+
+[node name="Column" type="VBoxContainer" parent="Panel"]
+layout_mode = 2
+
+[node name="Text" type="Label" parent="Panel/Column"]
+layout_mode = 2
+text = "The Steam Deck controls are in desktop mode.
+Switch to gamepad mode, or buttons will misbehave."
+horizontal_alignment = 1
+
+[node name="Buttons" type="HBoxContainer" parent="Panel/Column"]
+layout_mode = 2
+alignment = 1
+
+[node name="Ok" type="Button" parent="Panel/Column/Buttons"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(160, 60)
+layout_mode = 2
+focus_mode = 0
+text = "OK"

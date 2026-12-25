@@ -1,0 +1,135 @@
+[gd_scene load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://Menu.cs" id="1"]
+
+[sub_resource type="Theme" id="theme"]
+default_font_size = 26
+
+[sub_resource type="StyleBoxFlat" id="back"]
+bg_color = Color(0.08, 0.08, 0.08, 0.9)
+content_margin_left = 10.0
+content_margin_top = 10.0
+content_margin_right = 10.0
+content_margin_bottom = 10.0
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[sub_resource type="StyleBoxFlat" id="normal"]
+bg_color = Color(0, 0, 0, 0)
+content_margin_left = 10.0
+content_margin_top = 10.0
+content_margin_right = 10.0
+content_margin_bottom = 10.0
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[sub_resource type="StyleBoxFlat" id="selected"]
+bg_color = Color(0.2, 0.4, 0.8, 1)
+content_margin_left = 10.0
+content_margin_top = 10.0
+content_margin_right = 10.0
+content_margin_bottom = 10.0
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[node name="Menu" type="PanelContainer"]
+offset_left = 12.0
+offset_top = 60.0
+offset_right = 432.0
+offset_bottom = 460.0
+theme = SubResource("theme")
+theme_override_styles/panel = SubResource("back")
+script = ExtResource("1")
+Normal = SubResource("normal")
+Selected = SubResource("selected")
+
+[node name="List" type="VBoxContainer" parent="."]
+layout_mode = 2
+
+[node name="IsoRow" type="PanelContainer" parent="List"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Pair" type="HBoxContainer" parent="List/IsoRow"]
+layout_mode = 2
+
+[node name="Name" type="Label" parent="List/IsoRow/Pair"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "ISO"
+
+[node name="IsoValue" type="Label" parent="List/IsoRow/Pair"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "..."
+
+[node name="ApertureRow" type="PanelContainer" parent="List"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Pair" type="HBoxContainer" parent="List/ApertureRow"]
+layout_mode = 2
+
+[node name="Name" type="Label" parent="List/ApertureRow/Pair"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Aperture"
+
+[node name="ApertureValue" type="Label" parent="List/ApertureRow/Pair"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "..."
+
+[node name="ShutterRow" type="PanelContainer" parent="List"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Pair" type="HBoxContainer" parent="List/ShutterRow"]
+layout_mode = 2
+
+[node name="Name" type="Label" parent="List/ShutterRow/Pair"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Shutter"
+
+[node name="ShutterValue" type="Label" parent="List/ShutterRow/Pair"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "..."
+
+[node name="WhiteBalanceRow" type="PanelContainer" parent="List"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Pair" type="HBoxContainer" parent="List/WhiteBalanceRow"]
+layout_mode = 2
+
+[node name="Name" type="Label" parent="List/WhiteBalanceRow/Pair"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "White balance"
+
+[node name="WhiteBalanceValue" type="Label" parent="List/WhiteBalanceRow/Pair"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "..."
+
+[node name="ResetRow" type="PanelContainer" parent="List"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Reset" type="CheckButton" parent="List/ResetRow"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+text = "Reset zoom after photo"
+
+[node name="Message" type="Label" parent="List"]
+unique_name_in_owner = true
+layout_mode = 2
