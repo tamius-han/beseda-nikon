@@ -1,6 +1,6 @@
 [gd_scene load_steps=3 format=3]
 
-[ext_resource type="Script" path="res://QuitDialog.cs" id="1"]
+[ext_resource type="Script" path="res://src/QuitDialog.cs" id="1"]
 
 [sub_resource type="Theme" id="theme"]
 default_font_size = 30
@@ -21,7 +21,7 @@ layout_mode = 2
 
 [node name="Text" type="Label" parent="Panel/Column"]
 layout_mode = 2
-text = "Exit Z50 Remote?"
+text = "Exit Beseda Nikon?"
 horizontal_alignment = 1
 
 [node name="Buttons" type="HBoxContainer" parent="Panel/Column"]
