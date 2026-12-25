@@ -1,0 +1,5 @@
+.godot/
+dist/
+bin/
+obj/
+*.kate-swp
