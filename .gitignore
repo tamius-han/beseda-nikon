@@ -1,5 +1,5 @@
 .godot/
-dist/
+dist/*
+!dist/.gdignore
 bin/
 obj/
-*.kate-swp
