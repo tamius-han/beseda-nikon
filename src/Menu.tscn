@@ -1,6 +1,6 @@
 [gd_scene load_steps=6 format=3]
 
-[ext_resource type="Script" path="res://Menu.cs" id="1"]
+[ext_resource type="Script" path="res://src/Menu.cs" id="1"]
 
 [sub_resource type="Theme" id="theme"]
 default_font_size = 26
@@ -41,7 +41,7 @@ corner_radius_bottom_left = 6
 [node name="Menu" type="PanelContainer"]
 offset_left = 12.0
 offset_top = 60.0
-offset_right = 432.0
+offset_right = 392.0
 offset_bottom = 460.0
 theme = SubResource("theme")
 theme_override_styles/panel = SubResource("back")
@@ -51,6 +51,11 @@ Selected = SubResource("selected")
 
 [node name="List" type="VBoxContainer" parent="."]
 layout_mode = 2
+
+[node name="ModeTitle" type="Label" parent="List"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Mode"
 
 [node name="IsoRow" type="PanelContainer" parent="List"]
 unique_name_in_owner = true
@@ -103,6 +108,23 @@ unique_name_in_owner = true
 layout_mode = 2
 text = "..."
 
+[node name="EvRow" type="PanelContainer" parent="List"]
+layout_mode = 2
+unique_name_in_owner = true
+
+[node name="Pair" type="HBoxContainer" parent="List/EvRow"]
+layout_mode = 2
+
+[node name="Name" type="Label" parent="List/EvRow/Pair"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Exposure comp."
+
+[node name="EvValue" type="Label" parent="List/EvRow/Pair"]
+layout_mode = 2
+unique_name_in_owner = true
+text = "..."
+
 [node name="WhiteBalanceRow" type="PanelContainer" parent="List"]
 unique_name_in_owner = true
 layout_mode = 2
@@ -120,6 +142,23 @@ unique_name_in_owner = true
 layout_mode = 2
 text = "..."
 
+[node name="AfModeRow" type="PanelContainer" parent="List"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Pair" type="HBoxContainer" parent="List/AfModeRow"]
+layout_mode = 2
+
+[node name="Name" type="Label" parent="List/AfModeRow/Pair"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "AF mode"
+
+[node name="AfModeValue" type="Label" parent="List/AfModeRow/Pair"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "..."
+
 [node name="ResetRow" type="PanelContainer" parent="List"]
 unique_name_in_owner = true
 layout_mode = 2
@@ -129,7 +168,3 @@ unique_name_in_owner = true
 layout_mode = 2
 focus_mode = 0
 text = "Reset zoom after photo"
-
-[node name="Message" type="Label" parent="List"]
-unique_name_in_owner = true
-layout_mode = 2
