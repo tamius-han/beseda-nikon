@@ -1,6 +1,6 @@
 [gd_scene load_steps=3 format=3]
 
-[ext_resource type="Script" path="res://DesktopWarning.cs" id="1"]
+[ext_resource type="Script" path="res://src/DesktopWarning.cs" id="1"]
 
 [sub_resource type="Theme" id="theme"]
 default_font_size = 28
