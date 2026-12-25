@@ -1,0 +1,83 @@
+[gd_scene load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://src/SideMenu.cs" id="1"]
+
+[sub_resource type="Theme" id="theme"]
+default_font_size = 26
+
+[sub_resource type="StyleBoxFlat" id="back"]
+bg_color = Color(0.08, 0.08, 0.08, 0.9)
+content_margin_left = 10.0
+content_margin_top = 10.0
+content_margin_right = 10.0
+content_margin_bottom = 10.0
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[sub_resource type="StyleBoxFlat" id="normal"]
+bg_color = Color(0, 0, 0, 0)
+content_margin_left = 10.0
+content_margin_top = 10.0
+content_margin_right = 10.0
+content_margin_bottom = 10.0
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[sub_resource type="StyleBoxFlat" id="selected"]
+bg_color = Color(0.2, 0.4, 0.8, 1)
+content_margin_left = 10.0
+content_margin_top = 10.0
+content_margin_right = 10.0
+content_margin_bottom = 10.0
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[node name="SideMenu" type="HBoxContainer"]
+offset_left = 12.0
+offset_top = 60.0
+offset_right = 392.0
+offset_bottom = 460.0
+mouse_filter = 2
+theme = SubResource("theme")
+script = ExtResource("1")
+Normal = SubResource("normal")
+Selected = SubResource("selected")
+
+[node name="PanelTemplate" type="PanelContainer" parent="."]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(380, 0)
+layout_mode = 2
+size_flags_vertical = 0
+theme_override_styles/panel = SubResource("back")
+
+[node name="Column" type="VBoxContainer" parent="PanelTemplate"]
+layout_mode = 2
+
+[node name="Title" type="Label" parent="PanelTemplate/Column"]
+layout_mode = 2
+text = "Menu"
+
+[node name="List" type="VBoxContainer" parent="PanelTemplate/Column"]
+layout_mode = 2
+
+[node name="RowTemplate" type="PanelContainer" parent="PanelTemplate/Column/List"]
+layout_mode = 2
+
+[node name="Pair" type="HBoxContainer" parent="PanelTemplate/Column/List/RowTemplate"]
+layout_mode = 2
+mouse_filter = 2
+
+[node name="Name" type="Label" parent="PanelTemplate/Column/List/RowTemplate/Pair"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Name"
+
+[node name="Value" type="Label" parent="PanelTemplate/Column/List/RowTemplate/Pair"]
+layout_mode = 2
+text = "Value"

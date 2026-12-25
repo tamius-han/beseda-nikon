@@ -1,0 +1,332 @@
+using Godot;
+using System;
+using System.Collections.Generic;
+
+public partial class SideMenu : HBoxContainer
+{
+	record Item(string Name, Func<string> Value, Action<int> Change, Func<int, int> Size = null);
+	// Size: the next increment in ms, set only for time values
+	public Bindings Binds;
+	public readonly ConfigFile Config = new();
+	public Action Dump, Changed, SetPositions, Generate, Shoot, Play, Bracket;
+	public Action<bool> SetBracketEnd;
+	public Func<bool, string> EndText;
+	public Func<string> BracketProblem;
+	public Func<int> MarkCount;
+	public Func<bool> MarksValid; // saved since the last autofocus
+	record Page(string Name, PanelContainer Panel, VBoxContainer List, List<Item> Items)
+	{
+		public int Row;
+	}
+	readonly List<Page> pages = new();
+	PanelContainer panelTemplate;
+	[Export] public StyleBox Normal, Selected; // same look as the shooting menu
+	string listening;
+	double wait, timeout, hold, pending;
+	int adjusting; // direction of the time value being changed
+	bool unsaved;
+
+	public bool Listening => listening != null;
+
+	public override void _Ready()
+	{
+		panelTemplate = GetNode<PanelContainer>("%PanelTemplate");
+		panelTemplate.Hide();
+		Config.Load("user://ui.cfg");
+		Hide();
+	}
+
+	public void Load(Bindings binds)
+	{
+		Binds = binds;
+		foreach (var (section, map) in new[] { ("pad", binds.Pad), ("keys", binds.Keys) })
+			foreach (var a in new List<string>(map.Keys))
+				map[a] = Config.GetValue(section, a, map[a]).AsInt32();
+	}
+
+	public int Get(string key, int fallback) => Config.GetValue("ui", key, fallback).AsInt32();
+
+	public void SetWidth(float width)
+	{
+		panelTemplate.CustomMinimumSize = new Vector2(width, 0);
+		foreach (var page in pages)
+		{
+			page.Panel.CustomMinimumSize = panelTemplate.CustomMinimumSize;
+			page.Panel.ResetSize();
+		}
+		ResetSize();
+	}
+
+	// 0.05 s steps below one second, 0.1 s above
+	static int Increment(int ms, int dir) => ms < 1000 || (ms == 1000 && dir < 0) ? 50 : 100;
+
+	// saved once the stick is released, not on every increment
+	Item Time(string name, string key, int fallback, int min, int max) => new(name,
+		() => Arrows((Get(key, fallback) / 1000.0).ToString(Get(key, fallback) < 1000 ? "0.00" : "0.0") + " s"),
+		d =>
+		{
+			int now = Get(key, fallback);
+			Config.SetValue("ui", key, Math.Clamp(now + d * Increment(now, d), min, max));
+			unsaved = true;
+		}, d => Increment(Get(key, fallback), d));
+
+	void SaveIfUnsaved()
+	{
+		if (unsaved) Config.Save("user://ui.cfg");
+		unsaved = false;
+	}
+
+	// barely pushed: a few single steps a second; fully pushed: 10 s per second
+	void AdjustTime(Item item, float x, double delta)
+	{
+		int dir = Math.Sign(x);
+		if (dir != adjusting)
+		{
+			adjusting = dir;
+			hold = 0.3; // a tap changes the value exactly once
+			pending = 0;
+			item.Change(dir);
+			return;
+		}
+		if ((hold -= delta) > 0) return;
+		float push = Math.Min(Math.Abs(x), 1);
+		pending += (200 + 9800 * push * push * push) * delta; // ms
+		for (int size = item.Size(dir); pending >= size; size = item.Size(dir))
+		{
+			pending -= size;
+			item.Change(dir);
+		}
+	}
+
+	void BracketPage(List<Item> items)
+	{
+		bool two = Get("bracketMode", 0) == 1;
+		items.Add(new("Mode", () => Arrows(two ? "Two exposures" : "+/- range"), d => { Set("ui", "bracketMode", two ? 0 : 1); Rebuild(); }));
+		if (two)
+		{
+			items.Add(new("Brightest", () => EndText(true), d => { if (d > 0) SetBracketEnd(true); }));
+			items.Add(new("Darkest", () => EndText(false), d => { if (d > 0) SetBracketEnd(false); }));
+			items.Add(Number("Steps between", "bracketSteps", 1, 1, 0, 15));
+		}
+		else
+		{
+			items.Add(Number("Range +/- EV", "bracketRange", 2, 1, 1, 5));
+			items.Add(Number("Shots", "bracketShots", 3, 2, 3, 15));
+		}
+		items.Add(new("Shoot", () => BracketProblem() ?? ">", d => { if (d > 0 && BracketProblem() == null) Bracket(); }));
+	}
+
+	// the mode decides which rows the page has
+	void Rebuild()
+	{
+		Close();
+		Open("Multiple exposure");
+	}
+
+	public void Store(string key, int value) => Set("ui", key, value);
+
+	void Set(string section, string key, int value)
+	{
+		Config.SetValue(section, key, value);
+		Config.Save("user://ui.cfg");
+		Changed?.Invoke();
+	}
+
+	public void Toggle()
+	{
+		SaveIfUnsaved();
+		adjusting = 0;
+		Visible = !Visible;
+		listening = null;
+		while (pages.Count > 0) Close();
+		if (Visible) Open("Menu");
+	}
+
+	public void ShowAutomation()
+	{
+		if (Visible) Toggle();
+		Toggle();
+		pages[0].Row = pages[0].Items.Count - 1; // "Focus automation" is last
+		Open("Focus automation");
+	}
+
+	public void Back()
+	{
+		if (pages.Count <= 1) Toggle();
+		else Close();
+	}
+
+	void Close()
+	{
+		var page = pages[^1];
+		pages.RemoveAt(pages.Count - 1);
+		RemoveChild(page.Panel);
+		page.Panel.QueueFree();
+	}
+
+	static string Arrows(string v) => $"<  {v}  >";
+	Item Link(string name) => new(name, () => ">", d => { if (d > 0) Open(name); });
+
+	Item Choice(string name, string key, int fallback, string off, string on) =>
+		new(name, () => Arrows(Get(key, fallback) == 1 ? on : off), d => Set("ui", key, 1 - Get(key, fallback)));
+
+	Item Flag(string name, string key, int fallback) => Choice(name, key, fallback, "Off", "On");
+
+	Item Number(string name, string key, int fallback, int step, int min, int max) =>
+		new(name, () => Arrows($"{Get(key, fallback)}"), d => Set("ui", key, Math.Clamp(Get(key, fallback) + d * step, min, max)));
+
+	// one of a fixed list of percentages
+	Item Steps(string name, string key, int fallback, int[] values, string unit = "%") =>
+		new(name, () => Arrows($"{Get(key, fallback)}{unit}"), d =>
+		{
+			int at = Array.FindIndex(values, v => v >= Get(key, fallback));
+			if (at < 0) at = values.Length - 1;
+			Set("ui", key, values[Math.Clamp(at + d, 0, values.Length - 1)]);
+		});
+
+	void Open(string page)
+	{
+		var items = new List<Item>();
+		if (page == "Menu")
+		{
+			items.Add(Link("Zebras"));
+			items.Add(Flag("Clipping", "clipping", 0));
+			items.Add(Flag("Histogram", "histogram", 0));
+			foreach (var p in new[] { "UI display", "Controls", "Overlays", "Focus automation" }) items.Add(Link(p));
+		}
+		else if (page == "Zebras")
+		{
+			items.Add(Flag("Zebras", "zebraOn", 0));
+			items.Add(Steps("Highlights", "zebraHi", 95, new[] { 70, 75, 80, 85, 90, 95, 97, 99, 100 }));
+			items.Add(Steps("Shadows", "zebraLo", 5, new[] { 0, 1, 3, 5, 10, 15, 20, 25, 30 }));
+		}
+		else if (page == "UI display")
+		{
+			items.Add(Flag("Info overlay", "info", 1));
+			items.Add(Choice("Overlay position", "overlayTop", 0, "Bottom", "Top"));
+			// until changed, the padding follows half the font size
+			int Half() => Get("overlaySize", 32) / 2;
+			items.Add(new("Overlay padding", () => Arrows($"{Get("overlayPad", Half())}"),
+				d => Set("ui", "overlayPad", Math.Clamp(Get("overlayPad", Half()) + d * 2, 0, 200))));
+			items.Add(Number("Overlay text", "overlaySize", 32, 2, 16, 64));
+			items.Add(Number("Menu text", "menuSize", 26, 2, 16, 48));
+			string[] corners = { "Bottom right", "Bottom left", "Top right", "Top left" };
+			items.Add(new("Histogram position", () => Arrows(corners[Get("histogramCorner", 0)]),
+				d => Set("ui", "histogramCorner", Mathf.PosMod(Get("histogramCorner", 0) + d, 4))));
+			items.Add(new("Log camera values", () => ">", d => { if (d > 0) Dump?.Invoke(); }));
+		}
+		else if (page == "Controls") { items.Add(Link("Controller")); items.Add(Link("Keyboard")); }
+		else if (page is "Controller" or "Keyboard")
+		{
+			var map = page == "Controller" ? Binds.Pad : Binds.Keys;
+			foreach (var a in map.Keys)
+				items.Add(new(a, () => listening == a ? "press..." : map == Binds.Pad ? Bindings.PadName(map[a]) : OS.GetKeycodeString((Key)map[a]),
+					d => { if (d > 0) { listening = a; timeout = 5; } }));
+		}
+		else if (page == "Focus automation")
+		{
+			items.Add(new("Set positions", () => ">", d => { if (d > 0) SetPositions?.Invoke(); }));
+			string State() => MarksValid() ? ">" : "save positions again";
+			items.Add(Link("Multiple exposure"));
+			if (MarkCount() == 2)
+			{
+				items.Add(Number("Positions between", "stackCount", 5, 1, 1, 50));
+				items.Add(new("Generate focus stack", State, d => { if (d > 0 && MarksValid()) Generate(); }));
+			}
+			if (MarkCount() >= 2)
+			{
+				string[] orders = { "Back to front", "Front to back", "As saved" };
+				items.Add(new("Shot order", () => Arrows(orders[Get("shotOrder", 0)]),
+					d => Set("ui", "shotOrder", Mathf.PosMod(Get("shotOrder", 0) + d, 3))));
+				items.Add(new("Shoot all positions", State, d => { if (d > 0 && MarksValid()) Shoot(); }));
+				items.Add(Link("Timed sequence"));
+			}
+		}
+		else if (page == "Multiple exposure") BracketPage(items);
+		else if (page == "Timed sequence")
+		{
+			items.Add(Choice("Transition", "playEase", 1, "Linear", "Ease in-out"));
+			items.Add(Time("Transition time", "playMoveMs", 5000, 50, 120_000));
+			items.Add(Time("Hold time", "playHoldMs", 2000, 0, 60_000));
+			items.Add(new("Play", () => MarksValid() ? ">" : "save positions again", d => { if (d > 0 && MarksValid()) Play(); }));
+		}
+		else items.Add(new("Nothing here yet", () => "", d => { }));
+
+		var panel = (PanelContainer)panelTemplate.Duplicate();
+		AddChild(panel);
+		panel.GetNode<Label>("Column/Title").Text = page;
+		var list = panel.GetNode<VBoxContainer>("Column/List");
+		var template = list.GetNode<PanelContainer>("RowTemplate");
+		template.Hide();
+		var opened = new Page(page, panel, list, items);
+		pages.Add(opened);
+		for (int i = 0; i < items.Count; i++)
+		{
+			var line = (PanelContainer)template.Duplicate();
+			int index = i;
+			line.GuiInput += e =>
+			{
+				// only the newest panel takes clicks
+				if (e is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left } && pages[^1] == opened)
+				{
+					opened.Row = index;
+					Change(1);
+				}
+			};
+			line.Show();
+			list.AddChild(line);
+		}
+		panel.Show();
+	}
+
+	public void Change(int by) => pages[^1].Items[pages[^1].Row].Change(by);
+
+	public void Capture(int pad, int key)
+	{
+		bool keyboard = pages[^1].Name == "Keyboard";
+		int code = keyboard ? key : pad;
+		if (code < 0) return;
+		var map = keyboard ? Binds.Keys : Binds.Pad;
+		Bindings.Assign(map, listening, code);
+		listening = null;
+		foreach (var (a, c) in map) Set(keyboard ? "keys" : "pad", a, c);
+	}
+
+	public void Step(double delta)
+	{
+		if (listening != null && (timeout -= delta) <= 0) listening = null;
+		var v = Input.GetVector("ui_left", "ui_right", "ui_up", "ui_down", 0.3f);
+		// D-pad left means "back" (handled by Main), so only the stick lowers values
+		foreach (int d in Input.GetConnectedJoypads())
+			if (Input.IsJoyButtonPressed(d, JoyButton.DpadLeft)) v = Vector2.Zero;
+		var page = pages[^1];
+		wait -= delta;
+		var current = page.Items[page.Row];
+		if (current.Size != null && listening == null && Math.Abs(v.X) > Math.Abs(v.Y))
+		{
+			AdjustTime(current, v.X, delta);
+			v = Vector2.Zero; // handled
+		}
+		else
+		{
+			adjusting = 0;
+			SaveIfUnsaved();
+		}
+		if (v == Vector2.Zero) wait = 0;
+		else if (wait <= 0 && listening == null)
+		{
+			wait = Mathf.Lerp(0.4f, 0.1f, Math.Min(v.Length(), 1f));
+			if (Math.Abs(v.Y) >= Math.Abs(v.X)) page.Row = Mathf.PosMod(page.Row + Math.Sign(v.Y), page.Items.Count);
+			else Change(Math.Sign(v.X));
+		}
+		Position = new Vector2(Math.Min(12, GetViewportRect().Size.X - Size.X - 12), Position.Y);
+		foreach (var open in pages)
+			for (int i = 0; i < open.Items.Count; i++)
+			{
+				var line = open.List.GetChild<PanelContainer>(i + 1); // 0 is the template
+				line.GetNode<Label>("Pair/Name").Text = open.Items[i].Name;
+				line.GetNode<Label>("Pair/Value").Text = open.Items[i].Value();
+				line.AddThemeStyleboxOverride("panel", i == open.Row ? Selected : Normal);
+			}
+	}
+}
