@@ -7,7 +7,7 @@ using System.Threading;
 public record Frame(byte[] Header, byte[] Jpeg);
 public record Prop(int Size, uint Current, uint[] Values, bool Writable = true);
 
-public class Camera
+public partial class Camera
 {
     public volatile Frame Latest;
     public volatile string Status = "Connecting...";
@@ -131,7 +131,7 @@ public class Camera
                     {
                         Driving = false;
                         // keep the position up to date after a manual focus move
-                        if (rc == 0xA00C) LensPosition = mfMove < 0 ? 0 : -1;
+                        if (rc == 0xA00C) LensPosition = mfMove < 0 ? 0 : FocusRange > 0 ? FocusRange : -1;
                         else if (mfMove != 0 && LensPosition >= 0) LensPosition = Math.Max(0, LensPosition + mfMove);
                         mfMove = 0;
                         if (rc != 0x2001) Goal = -1;
@@ -181,7 +181,9 @@ public class Camera
             if (!Driving) Message = $"manual focus refused (0x{rc:X4})";
         }
         else if (name == "stack") Stack(a);
-        else if (name == "measure") Measure();
+        else if (name == "range") MeasureRange();
+        else if (name == "recall") Recall(a);
+        else if (name == "afshoot") AutofocusShoot(a);
         else if (name == "bracket") Bracket(a);
         else if (name == "dump") Dump();
         else if (name == "lock") ToggleExposureLock();
@@ -191,7 +193,7 @@ public class Camera
             (moveMs, holdMs) = (a[1], a[2]);
             try
             {
-                if (LensPosition < 0) Home();
+                MoveTo((int)a[3]);
                 path = a.Skip(3).Select(v => (int)v - LensPosition).ToArray();
             }
             catch (InvalidDataException e) { EndPlay(e.Message, true); return; }
@@ -416,89 +418,6 @@ public class Camera
         throw new InvalidDataException("lens did not report its limit");
     }
 
-    // how many steps of this size fit before the near limit
-    int CountToLimit(int step)
-    {
-        for (int total = 0, i = 0; i < 400; i++, total += step)
-        {
-            if (CancelStack) throw new InvalidDataException("cancelled");
-            if (!Drive(-step)) return total;
-        }
-        throw new InvalidDataException("lens did not report its limit");
-    }
-
-    // Find where autofocus left the lens: count coarsely to the limit, focus
-    // again, go back most of the way, count the rest finely, then return there
-    void Measure()
-    {
-        const int Coarse = 200, Fine = 20;
-        try
-        {
-            int position = LensPosition;
-            if (position < 0 || FocusRange == 0)
-            {
-                Message = "measuring focus position...   (B stops)";
-                int total = CountToLimit(Coarse);
-                bool known = position >= 0;
-                if (FocusRange == 0) FindRange();
-                if (!known)
-                {
-                    io.Transact(0x90C1, []); // autofocus on the same spot again
-                    Ready();
-                    int rest = total > 0 && !Drive(-total) ? 0 : CountToLimit(Fine) + Fine / 2;
-                    position = total + rest;
-                }
-            }
-            MoveTo(position);
-        }
-        catch (InvalidDataException e) { LensPosition = -1; Message = $"could not measure: {e.Message}"; }
-        finally { Stacking = false; }
-    }
-
-    // once per connection: count from the near limit (where we are) to the far one
-    void FindRange()
-    {
-        Drive(-32767);
-        int range = 0;
-        for (int i = 0; i < 400; i++, range += 200)
-        {
-            if (CancelStack) throw new InvalidDataException("cancelled");
-            if (!Drive(200)) break;
-        }
-        FocusRange = range + 100;
-        Drive(-32767);
-    }
-
-    // start driving towards Goal; live view keeps running while the lens moves
-    void SeekGoal()
-    {
-        int goal = Goal;
-        if (goal < 0) return;
-        CancelStack = false;
-        try { if (goal != LensPosition) MoveTo(goal); }
-        catch (InvalidDataException e) { Message = e.Message; }
-        if (Goal == goal) Goal = -1; // unless another position was picked meanwhile
-    }
-
-    // Always the same path: from the near limit, outwards, in the same step sizes.
-    // Play and recall of one position then repeat the same lens movements.
-    void MoveTo(int target)
-    {
-        target = (target + 10) / 20 * 20;
-        LensPosition = -1; // unknown if a move fails
-        Home();
-        int at = 0;
-        while (at < target)
-        {
-            if (CancelStack) throw new InvalidDataException("cancelled");
-            int step = target - at >= 200 ? 200 : 20;
-            if (!Drive(step)) throw new InvalidDataException("focus hit its limit");
-            at += step;
-            Grab(); // keep the picture moving
-        }
-        LensPosition = at;
-        Message = $"focus position {at}";
-    }
 
     void Grab()
     {
@@ -593,7 +512,6 @@ public class Camera
         bool done = false;
         try
         {
-            if (LensPosition < 0) Home();
             for (int i = 0; i < moves.Length && !CancelStack; i++)
             {
                 Message = $"photo {i + 1}/{moves.Length}   (B stops)";

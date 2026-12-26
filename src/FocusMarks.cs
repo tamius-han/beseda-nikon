@@ -6,7 +6,7 @@ using System.Collections.Generic;
 public partial class FocusMarks : Control
 {
     // Steps = lens steps from the near limit
-    public record Mark(Vector2 Point, int Steps, int Reference);
+    public record Mark(Vector2 Point, int Steps, int Zoom);
     public readonly List<Mark> Marks = new();
     PanelContainer list;
     Label rows;
@@ -21,11 +21,12 @@ public partial class FocusMarks : Control
         Hide();
     }
 
-    public void Enter() { list.Hide(); Show(); }
+    public bool Manual; // manual positions have a distance, AF ones are spots
+    public void Enter() { Show(); list.Show(); Refresh(); }
 
-    public void Add(Vector2 point, int steps, int reference)
+    public void Add(Vector2 point, int steps, int zoom)
     {
-        Marks.Add(new(point, steps, reference));
+        Marks.Add(new(point, steps, zoom));
         selected = Marks.Count - 1;
         Refresh();
     }
@@ -38,7 +39,7 @@ public partial class FocusMarks : Control
         for (int i = 1; i <= n; i++)
         {
             float t = i / (n + 1f);
-            Marks.Insert(i, new(a.Point.Lerp(b.Point, t), Mathf.RoundToInt(Mathf.Lerp(a.Steps, b.Steps, t)), a.Reference));
+            Marks.Insert(i, new(a.Point.Lerp(b.Point, t), Mathf.RoundToInt(Mathf.Lerp(a.Steps, b.Steps, t)), a.Zoom));
         }
         selected = 0;
         Refresh();
@@ -47,7 +48,7 @@ public partial class FocusMarks : Control
     public void Delete()
     {
         if (Marks.Count == 0) return;
-        Marks.RemoveAt(list.Visible ? selected : Marks.Count - 1);
+        Marks.RemoveAt(selected);
         selected = Math.Clamp(selected, 0, Math.Max(0, Marks.Count - 1));
         Refresh();
     }
@@ -61,6 +62,7 @@ public partial class FocusMarks : Control
 
     // where the lens should go for the selected position
     public int Target => Marks.Count == 0 ? -1 : Marks[selected].Steps;
+    public Mark Current => Marks.Count == 0 ? null : Marks[selected];
 
     // D-pad left/right: the next position along the bar (+1 = right = closer)
     public void SelectAlongBar(int by)
@@ -76,7 +78,8 @@ public partial class FocusMarks : Control
     // the lens's focus range: far on the left, near on the right
     void DrawBar()
     {
-        float left = Size.X * 0.15f, right = Size.X * 0.85f, y = 100;
+        if (!Manual) return;
+        float left = 470, right = Size.X - 80, y = 100; // right of the list
         var font = ThemeDB.FallbackFont;
         int range = Math.Max(Range, 1);
         foreach (var mark in Marks) range = Math.Max(range, mark.Steps);
@@ -101,19 +104,14 @@ public partial class FocusMarks : Control
         DrawColoredPolygon(new[] { new Vector2(at, y + 6), new Vector2(at - 9, y + 22), new Vector2(at + 9, y + 22) }, new Color(1, 0.8f, 0));
     }
 
-    // B closes the list first, then leaves the mode
-    public void Back()
-    {
-        if (list.Visible) list.Hide();
-        else Hide();
-    }
+    public void Back() => Hide();
 
     void Refresh()
     {
-        var text = Marks.Count == 0 ? "No positions yet" : "";
+        var text = "Current positions\n" + (Marks.Count == 0 ? "none yet - press A" : "");
         int first = Math.Max(0, selected - 9); // ten rows fit
         for (int i = first; i < Math.Min(Marks.Count, first + 10); i++)
-            text += $"{(i == selected ? ">" : "  ")} Position {i + 1}   focus {Marks[i].Steps}\n";
+            text += $"{(i == selected ? ">" : "  ")} Position {i + 1}   {(Manual ? $"focus {Marks[i].Steps}" : $"zoom {Marks[i].Zoom}")}\n";
         rows.Text = text;
         list.ResetSize();
     }
