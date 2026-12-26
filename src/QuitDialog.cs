@@ -29,16 +29,16 @@ public partial class QuitDialog : CenterContainer
 	}
 
 	// a is the app's name for the pressed button
-	public void Handle(InputEvent e, string a)
-	{
-		if (e.IsActionPressed("ui_left")) Select(false);
-		else if (e.IsActionPressed("ui_right")) Select(true);
-		else if (a is "center" or "quit") Hide();
-		else if (a == "shoot") GetTree().Quit(); // A always exits
-		else if (e is InputEventKey { Pressed: true, Echo: false, Keycode: Key.Enter })
-		{
-			if (yesSelected) GetTree().Quit();
-			else Hide();
-		}
-	}
+    public void Handle(InputEvent e, string a)
+    {
+        if (e.IsActionPressed("ui_left")) Select(false);
+        else if (e.IsActionPressed("ui_right")) Select(true);
+        else if (a is "center" or "quit") Hide();
+        else if (a == "shoot") GetTree().Quit(); // A always exits
+        else if (e is InputEventKey { Pressed: true, Echo: false, Keycode: Key.Enter })
+        {
+            if (yesSelected) GetTree().Quit();
+            else Hide();
+        }
+    }
 }

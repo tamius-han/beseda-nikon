@@ -10,7 +10,7 @@ public partial class Menu : PanelContainer
 	[Export] public StyleBox Normal, Selected; // row backgrounds
 	readonly PanelContainer[] lines = new PanelContainer[7];
 	readonly Label[] values = new Label[6];
-	Label message;
+	Label modeTitle;
 	CheckButton reset;
 	readonly ConfigFile config = new();
 	int row;
@@ -28,7 +28,7 @@ public partial class Menu : PanelContainer
 			values[i] = GetNode<Label>($"%{ids[i]}Value");
 		}
 		lines[6] = GetNode<PanelContainer>("%ResetRow");
-		message = GetNode<Label>("%Message");
+		modeTitle = GetNode<Label>("%ModeTitle");
 		reset = GetNode<CheckButton>("%Reset");
 		config.Load("user://settings.cfg");
 		reset.ButtonPressed = config.GetValue("ui", "reset_zoom", true).AsBool();
@@ -61,7 +61,9 @@ public partial class Menu : PanelContainer
 		for (int i = 0; i < lines.Length; i++)
 			lines[i].AddThemeStyleboxOverride("panel", i == row ? Selected : Normal);
 		for (int i = 0; i < Rows.Length; i++) values[i].Text = $"<  {Show(Code(i))}  >";
-		message.Text = cam.Message;
+		modeTitle.Text = $"Mode {InfoOverlay.ModeName(Value(0x500E))}";
+		for (int i = 0; i < Rows.Length; i++)
+			values[i].Modulate = cam.Editable(Code(i)) ? Colors.White : new Color(0.45f, 0.45f, 0.45f);
 	}
 
 	// some bodies report AF mode under 0xD161 rather than 0xD061
@@ -71,6 +73,7 @@ public partial class Menu : PanelContainer
 	{
 		if (row == Rows.Length) { reset.ButtonPressed = by > 0; return; }
 		var code = Code(row);
+		if (!cam.Editable(code)) return;
 		if (!cam.Props.TryGetValue(code, out var p) || p.Values.Length == 0) return;
 		if (code == 0x500F && Value(0xD054) == 1) cam.Set(0xD054, 0);
 		int i = Array.IndexOf(p.Values, p.Current);
@@ -98,7 +101,7 @@ public partial class Menu : PanelContainer
 		return code switch
 		{
 			0xD061 or 0xD161 => v switch { 0 => "AF-S", 1 => "AF-C", 2 => code == 0xD061 ? "AF-F" : "AF-A", 3 or 4 => "MF", _ => $"{v}" },
-			0x500F => Value(0xD054) == 1 ? $"Auto ({v})" : $"{v}",
+			0x500F => Value(0xD054) == 1 ? $"Auto ({Value(0xD0B5)})" : $"{v}",
 			0x5007 => $"f/{v / 100.0}" + (mode is 2 or 4 ? " (auto)" : ""),
 			0x5010 => $"{(short)v / 1000.0:+0.0;-0.0;0} EV",
 			0xD100 => Shutter(v) + (mode is 2 or 3 ? " (auto)" : ""),

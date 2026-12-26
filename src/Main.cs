@@ -216,7 +216,6 @@ public partial class Main : Node2D
 	void SavePosition()
 	{
 		if (cam.Status != "" || cam.Driving) return;
-		if (cam.LensPosition >= 0) { marks.Add(point, cam.LensPosition, 0); return; }
 		measured = point;
 		cam.CancelStack = cam.StackFailed = false;
 		cam.Stacking = stacking = measuring = true;
