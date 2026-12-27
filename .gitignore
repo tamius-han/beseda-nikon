@@ -3,3 +3,4 @@ dist/*
 !dist/.gdignore
 bin/
 obj/
+build-deps/
