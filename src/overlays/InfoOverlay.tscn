@@ -1,6 +1,6 @@
 [gd_scene load_steps=2 format=3]
 
-[ext_resource type="Script" path="res://src/InfoOverlay.cs" id="1"]
+[ext_resource type="Script" path="res://src/overlays/InfoOverlay.cs" id="1"]
 
 [node name="InfoOverlay" type="RichTextLabel"]
 mouse_filter = 2

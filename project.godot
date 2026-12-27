@@ -22,7 +22,7 @@ ButtonPrompts/optional_supported_controllers/nintendo_switch=true
 [application]
 
 config/name="Beseda Nikon"
-run/main_scene="res://src/Main.tscn"
+run/main_scene="res://src/app/Main.tscn"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="beseda-nikon"
 config/features=PackedStringArray("4.8", "C#")

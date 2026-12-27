@@ -52,7 +52,7 @@ public partial class Camera
         Message = "measuring lens range...   (B stops)";
         Home();
         int range = 0;
-        while (Drive(200)) { Step(); range += 200; if (range > 80_000) throw new InvalidDataException("lens did not report its limit"); }
+        while (Drive(MeasureStep)) { Step(); range += MeasureStep; if (range > 80_000) throw new InvalidDataException("lens did not report its limit"); }
         FocusRange = range;
         LensPosition = range;
     }
@@ -189,51 +189,6 @@ public partial class Camera
         int steps = 0;
         while (Drive(-MeasureStep)) { Step(); steps += MeasureStep; if (steps > 80_000) throw new InvalidDataException("lens did not report its limit"); }
         return steps;
-    }
-
-    // ---- lens backlash calibration ----
-
-    public volatile int CalDistance = -1, CalBacklash = -1; // results, -1 = failed
-
-    void MeasureClose()
-    {
-        try
-        {
-            Message = "measuring position ...";
-            LensPosition = -1;
-            CalDistance = Distance();
-            LensPosition = 0;
-        }
-        catch (InvalidDataException e) { Message = e.Message; }
-        finally { Stacking = false; }
-    }
-
-    // a = x, y, zoom area, distance of the close point, then x, y, zoom area of the far one.
-    // Focus on the closer point, zoom out to the farther one and measure it again.
-    void CalibrateBacklash(uint[] a)
-    {
-        try
-        {
-            Message = "measuring position ...";
-            LensPosition = -1;
-            var first = (x: a[0], y: a[1], area: a[2], distance: (int)a[3]);
-            var second = (x: a[4], y: a[5], area: a[6], distance: Distance());
-            var (near, far) = first.distance <= second.distance ? (first, second) : (second, first);
-            if (far.distance - near.distance < 2 * MeasureStep)
-                throw new InvalidDataException("the two points are at the same distance");
-            Message = "calibrating lens backlash ...";
-            FocusOn(near.x, near.y, near.area);
-            for (int left = far.distance - near.distance; left > 0; left -= MeasureStep)
-            {
-                Step();
-                if (!Drive(Math.Min(MeasureStep, left))) throw new InvalidDataException("focus hit its limit");
-            }
-            Settle(250);
-            CalBacklash = Math.Max(0, far.distance - Distance());
-            LensPosition = 0;
-        }
-        catch (InvalidDataException e) { Message = e.Message; }
-        finally { Stacking = false; }
     }
 
     HashSet<uint> CardObjects()

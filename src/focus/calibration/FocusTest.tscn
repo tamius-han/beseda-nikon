@@ -2,7 +2,7 @@
 
 [ext_resource type="Script" path="res://addons/button_prompts_for_godot/Scripts/ui_button_prompt.gd" id="1"]
 
-[node name="Calibration" type="Control"]
+[node name="FocusTest" type="Control"]
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
@@ -10,7 +10,6 @@ mouse_filter = 2
 visible = false
 
 [node name="Title" type="Label" parent="."]
-unique_name_in_owner = true
 anchors_preset = 10
 anchor_right = 1.0
 offset_top = 24.0
@@ -18,7 +17,7 @@ offset_bottom = 64.0
 theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
 theme_override_constants/outline_size = 8
 theme_override_font_sizes/font_size = 34
-text = "LENS BACKLASH CALIBRATION"
+text = "FOCUS RELIABILITY TEST"
 horizontal_alignment = 1
 
 [node name="Request" type="Label" parent="."]

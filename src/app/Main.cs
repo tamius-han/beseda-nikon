@@ -21,6 +21,8 @@ public partial class Main : Node2D
     int lastFocusMode = -1;
     bool stacking;
     InfoOverlay info;
+    GuideOverlay guides;
+    Vector2 pictureSize = new(1200, 800);
     Histogram histogram;
     ShaderMaterial zebra;
     readonly Bindings binds = new();
@@ -68,14 +70,13 @@ public partial class Main : Node2D
             GetNode("UI").MoveChild(node, 1); // below the dialogs
             return node;
         }
-        info = Add<InfoOverlay>("res://src/InfoOverlay.tscn");
-        side = Add<SideMenu>("res://src/SideMenu.tscn");
+        info = Add<InfoOverlay>("res://src/overlays/InfoOverlay.tscn");
+        side = Add<SideMenu>("res://src/menus/SideMenu.tscn");
         side.Load(binds);
-        marks = Add<FocusMarks>("res://src/FocusMarks.tscn");
+        marks = Add<FocusMarks>("res://src/focus/FocusMarks.tscn");
         side.SetPositions = EnterPositions;
         side.OpenGallery = OpenGallery;
-        side.Calibrate = () => StartCalibration(1);
-        side.TestFocus = () => StartCalibration(Testing);
+        side.TestFocus = StartFocusTest;
         side.ConfirmManual = onContinue => dialog.Warn(
             "Camera and lenses often do not report reliable focus position information. Manual focus mode can therefore be [b]very[/b] unreliable, to the point of not being useful at all.",
             onContinue);
@@ -94,10 +95,14 @@ public partial class Main : Node2D
         side.EndText = EndText;
         side.BracketProblem = BracketProblem;
         side.Changed = ApplySettings;
+        guides = new GuideOverlay { Setting = side.Get, MouseFilter = Control.MouseFilterEnum.Ignore };
+        GetNode("UI").AddChild(guides);
+        GetNode("UI").MoveChild(guides, 0); // under everything else
+        side.PictureSize = () => pictureSize;
         int saved = side.Get("rotation", -1);
         forced = saved == -1 ? null : saved;
         GetNode("UI").AddChild(histogram = new Histogram { Position = new Vector2(12, 500) });
-        view.Material = zebra = new ShaderMaterial { Shader = GD.Load<Shader>("res://src/zebra.gdshader") };
+        view.Material = zebra = new ShaderMaterial { Shader = GD.Load<Shader>("res://src/overlays/zebra.gdshader") };
         ApplySettings();
         gallery = new Gallery();
         gallery.Init(cam);
@@ -160,16 +165,16 @@ public partial class Main : Node2D
             lastSeen[a] = now;
             if (repeat) return;
         }
-        if (calibrating > 0 && stacking)
+        if (testing && stacking)
         {
-            // no input while the calibration measures; the long test can be stopped
-            if (calibrating == Testing && a == "center") cam.CancelStack = true;
+            if (a == "center") cam.CancelStack = true; // nothing else while the test runs
             return;
         }
         if (dialog.Visible) { dialog.Handle(e, a); return; }
         if (a == "quit") { AskQuit(); return; }
+        if (resultsPage is { Visible: true }) { resultsPage.Handle(a); return; }
         // zoom and rotate carry on to their usual handling
-        if (calibrating > 0 && a is not ("in" or "out" or "rotate")) { CalibrationInput(a); return; }
+        if (testing && a is not ("in" or "out" or "rotate")) { FocusTestInput(a); return; }
         // tap or hold is decided in _Process; in the gallery a press just closes it
         if (a == "side" && !gallery.Visible) { sideDownAt = Time.GetTicksMsec(); return; }
         if (gallery.Visible)
@@ -485,7 +490,7 @@ public partial class Main : Node2D
         else if (!measuring) side.ShowAutomation();
         bracketing = false;
         measuring = false;
-        if (calibrating > 0) CalibrationMeasured();
+        if (testing) ShowTestResults();
     }
 
     int messageCount;
@@ -503,7 +508,7 @@ public partial class Main : Node2D
         hud.Text = text;
         hud.Visible = text != "";
         hud.Size = Vector2.Zero; // shrink to the text
-        hud.Position = new Vector2((GetViewportRect().Size.X - hud.Size.X) / 2, marks.Visible || calibrating > 0 ? GetViewportRect().Size.Y - 170 : 80);
+        hud.Position = new Vector2((GetViewportRect().Size.X - hud.Size.X) / 2, marks.Visible || testing ? GetViewportRect().Size.Y - 170 : 80);
         if (Input.IsKeyPressed(Key.F9) && !dumpHeld) cam.Commands.Enqueue(("dump", []));
         dumpHeld = Input.IsKeyPressed(Key.F9);
     }
@@ -515,7 +520,6 @@ public partial class Main : Node2D
         if (marks != null && lastFocusMode >= 0 && lastFocusMode != side.Get("focusMode", 0)) marks.Marks.Clear();
         lastFocusMode = side.Get("focusMode", 0);
         cam.FromLast = side.Get("zoomFrom", 0) == 1;
-        cam.Backlash = side.Get("backlash", 0);
         histogram.Visible = side.Get("histogram", 0) == 1;
         bool stripes = side.Get("zebraOn", 0) == 1;
         zebra.SetShaderParameter("high", stripes ? side.Get("zebraHi", 95) / 100f : 2f);
@@ -593,10 +597,12 @@ public partial class Main : Node2D
             stick.Y += (Input.IsKeyPressed(Key.S) ? 1 : 0) - (Input.IsKeyPressed(Key.W) ? 1 : 0);
             if (!dialog.Visible) gallery.Step(delta, stick);
             hud.Visible = false;
+            guides.Show(null);
             return;
         }
         var f = cam.Latest;
         view.Visible = f != null;
+        if (f == null) guides.Show(null);
         if (f != null && f != shown)
         {
             var img = new Image();
@@ -622,6 +628,8 @@ public partial class Main : Node2D
         bool shared = side.Get("info", 1) == 1 && (corner >= 2) == (side.Get("overlayTop", 0) == 1);
         // one overlay padding between the screen edge and the bar, another up to the histogram
         int gap = side.Get("overlayPad", side.Get("overlaySize", 32) / 2);
+        // it is drawn over the test results, so it is put away while they show
+        histogram.Visible = side.Get("histogram", 0) == 1 && resultsPage is not { Visible: true };
         histogram.Position = new Vector2(corner % 2 == 0 ? free.X : 12,
             !shared ? (corner < 2 ? free.Y : 60)
             : corner < 2 ? GetViewportRect().Size.Y - info.Block - 2 * gap - 100 : info.Block + 2 * gap);
@@ -647,7 +655,7 @@ public partial class Main : Node2D
         // L4 (or M) held: left stick up/down drives the lens instead of panning
         bool l4 = false, shift = Input.IsKeyPressed(Key.Shift);
         float leftY = 0;
-        bool focusing = !side.Visible && !stacking && (binds.Held("mf") || shift);
+        bool focusing = !side.Visible && !stacking && resultsPage is not { Visible: true } && (binds.Held("mf") || shift);
         foreach (int pad in Input.GetConnectedJoypads())
             {
             l4 |= Input.IsJoyButtonPressed(pad, JoyButton.Paddle2);
@@ -667,7 +675,7 @@ public partial class Main : Node2D
             pan = Vector2.Zero;
         }
         sinceSend += delta;
-        if (havePoint && !dialog.Visible && !side.Visible && !stacking)
+        if (havePoint && !dialog.Visible && !side.Visible && !stacking && resultsPage is not { Visible: true })
         {
             Vector2 Turn(Vector2 m) => rot switch { 90 => new(-m.Y, m.X), -90 => new(m.Y, -m.X), _ => m };
             float speed = (float)(Area().X * 0.6 * delta);
@@ -703,6 +711,9 @@ public partial class Main : Node2D
         view.Position = screen / 2;
         view.Scale = new Vector2(scale, scale);
         view.RotationDegrees = -rot;
+        // guides and zones describe the whole frame, so they are hidden while magnified
+        pictureSize = turned * scale;
+        guides.Show(zoom == 0 && view.Visible ? new Rect2((screen - pictureSize) / 2, pictureSize) : null);
         // where the middle of the picture is, then the spot relative to it
         var middle = zoom == 0 ? whole / 2
             : digital ? (crop.GetCenter() * whole / tex)

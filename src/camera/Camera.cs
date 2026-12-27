@@ -108,6 +108,8 @@ public partial class Camera
             if (open != 0x2001 && open != 0x201E) Call(0x1002, 1);
             io.Transact(0x90C2, [1]); // remote mode
             io.Transact(0x1016, [0xD1AC], [3]); // live view size: XGA, the largest
+            ReadModel();
+            calibrationFor = null;
             Ready();
             Call(0x9201);             // start live view
             Ready();
@@ -132,6 +134,7 @@ public partial class Camera
                     if (rc != 0x2019)
                     {
                         Driving = false;
+                        readyAt = Environment.TickCount64 + Math.Max(0, pauseAfterMove);
                         // keep the position up to date after a manual focus move
                         if (rc == 0xA00C) LensPosition = mfMove < 0 ? 0 : FocusRange > 0 ? FocusRange : -1;
                         else if (mfMove != 0 && LensPosition >= 0) LensPosition = Math.Max(0, LensPosition + mfMove);
@@ -197,9 +200,8 @@ public partial class Camera
         else if (name == "stack") Stack(a);
         else if (name == "range") MeasureRange();
         else if (name == "measure") MeasurePosition(a[0] == 1);
-        else if (name == "cal_close") MeasureClose();
-        else if (name == "cal_far") CalibrateBacklash(a);
-        else if (name == "reliability") ReliabilityTest();
+        else if (name == "reliability") ReliabilityTest((int)a[0], a[1] == 1, a[2..]);
+        else if (name == "reload_calibration") calibrationFor = null;
         else if (name == "recall") Recall(a);
         else if (name == "distances") MeasureDistances(a);
         else if (name == "afshoot") AutofocusShoot(a);
@@ -407,6 +409,12 @@ public partial class Camera
     // Drive the lens (+ is farther) and wait. False when it ran into a limit.
     int endReached; // direction of the limit the last move ran into, 0 = none
 
+    // Sent back to back, moves travel less than asked and counts do not repeat.
+    // 200 ms after each is known to work; the reliability test finds how little is enough.
+    const int SettlePause = 200;
+    int pauseAfterMove = SettlePause; // from the calibration; -1 = no pause
+    long readyAt; // earliest time for the next move of a timed sequence
+
     bool Drive(int by)
     {
         heading = Math.Sign(by);
@@ -429,7 +437,10 @@ public partial class Camera
             else Thread.Sleep(20);
         }
         if (!finished) rc = 0x2019; // still moving: not a completed move
-        trace?.Add($"{phase},{by},0x{rc:X4},{clock.ElapsedMilliseconds},{polls},{(rc == 0xA00C && leavingLimit ? 1 : 0)}");
+        trace?.Add($"{phase},{by},0x{rc:X4},{clock.ElapsedMilliseconds},{polls},{(rc == 0xA00C && leavingLimit ? 1 : 0)},{pauseAfterMove}");
+        moveCount++;
+        pausedMs += Math.Max(0, pauseAfterMove);
+        if (pauseAfterMove >= 0) Thread.Sleep(pauseAfterMove);
         if (rc == 0xA00C)
         {
             // The first move away from a limit is often answered with "end reached"
@@ -500,6 +511,7 @@ public partial class Camera
         if (CancelStack) { EndPlay("sequence stopped", false); return; }
         if (Driving) return;
         long now = Environment.TickCount64;
+        if (now < readyAt) return; // the same pause between moves as everywhere else
         if (holdStart >= 0)
         {
             if (now - holdStart < holdMs) return;
@@ -590,6 +602,7 @@ public partial class Camera
         foreach (ushort prop in new ushort[] { 0x500F, 0x5007, 0xD100, 0x5005, 0xD054, 0x500E, 0xD061, 0xD161, 0x5010, 0xD1B1, 0xD0B5 })
             if (ReadProp(prop) is { } p) Props[prop] = p;
         CheckAperture();
+        LoadCalibration();
         nextRefresh = Environment.TickCount64 + 1000;
     }
 

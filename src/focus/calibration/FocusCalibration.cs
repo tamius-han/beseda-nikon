@@ -1,0 +1,81 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using Godot;
+
+// Focus calibration: saved per camera model and lens, with a default per camera model
+public partial class Camera
+{
+    public volatile string Model = "unknown camera", LensName = "unknown lens";
+    string calibrationFor; // camera and lens the current values were loaded for
+
+    static string Safe(string name) =>
+        string.Concat(name.Select(c => char.IsLetterOrDigit(c) || " .-_()".Contains(c) ? c : '_')).Trim();
+    static string Folder(string model) => ProjectSettings.GlobalizePath($"user://calibrations/focus/{Safe(model)}");
+    public static string LensFile(string model, string lens) => $"{Folder(model)}/lens/{Safe(lens)}.cfg";
+    public static string DefaultFile(string model) => $"{Folder(model)}/default.cfg";
+
+    public void SaveCalibration(string file, int pause, int backlash)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(file));
+        var config = new ConfigFile();
+        config.SetValue("focus", "pause_ms", pause); // -1 = no pause
+        config.SetValue("focus", "backlash", backlash);
+        var error = config.Save(file);
+        if (error != Error.Ok) throw new IOException($"could not save: {error}");
+        Commands.Enqueue(("reload_calibration", []));
+    }
+
+    // on the camera thread: follows lens changes
+    void LoadCalibration()
+    {
+        LensName = ReadLens();
+        var key = $"{Model}|{LensName}";
+        if (key == calibrationFor) return;
+        calibrationFor = key;
+        var config = new ConfigFile();
+        var file = LensFile(Model, LensName);
+        if (!File.Exists(file)) file = DefaultFile(Model);
+        bool found = File.Exists(file) && config.Load(file) == Error.Ok;
+        pauseAfterMove = found ? config.GetValue("focus", "pause_ms", SettlePause).AsInt32() : SettlePause;
+        Backlash = found ? config.GetValue("focus", "backlash", 0).AsInt32() : 0;
+    }
+
+    // there is no lens name property, so it is put together from what the lens reports
+    string ReadLens()
+    {
+        uint Value(ushort prop) => ReadProp(prop)?.Current ?? 0;
+        uint from = Value(0xD0E3), to = Value(0xD0E4), wide = Value(0xD0E5), tele = Value(0xD0E6);
+        if (from == 0) return "unknown lens";
+        var c = System.Globalization.CultureInfo.InvariantCulture;
+        var length = from == to ? (from / 100.0).ToString(c) : $"{(from / 100.0).ToString(c)}-{(to / 100.0).ToString(c)}";
+        var stop = wide == tele ? (wide / 100.0).ToString(c) : $"{(wide / 100.0).ToString(c)}-{(tele / 100.0).ToString(c)}";
+        return $"{length}mm f{stop} (id {Value(0xD0E0)})";
+    }
+
+    // model name from the PTP DeviceInfo set
+    void ReadModel()
+    {
+        var (rc, d) = io.Transact(0x1001, []);
+        if (rc != 0x2001) return;
+        try
+        {
+            int at = 8;
+            string Text()
+            {
+                int chars = d[at++];
+                var text = Encoding.Unicode.GetString(d, at, chars * 2).TrimEnd('\0');
+                at += chars * 2;
+                return text;
+            }
+            Text(); // vendor extension description
+            at += 2; // functional mode
+            for (int i = 0; i < 5; i++) at += 4 + 2 * (int)BitConverter.ToUInt32(d, at);
+            Text(); // manufacturer
+            var model = Text();
+            if (model != "") Model = model;
+        }
+        catch (Exception e) when (e is IndexOutOfRangeException or ArgumentException) { }
+    }
+}

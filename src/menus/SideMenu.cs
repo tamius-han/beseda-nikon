@@ -7,11 +7,13 @@ public partial class SideMenu : HBoxContainer
     record Item(string Name, Func<string> Value, Action<int> Change, Func<int, int> Size = null)
     {
         public bool Disabled { get; init; } // greyed out
+        public Func<Color> Tint { get; init; } // colour of the value
     }
     // Size: the next increment in ms, set only for time values
     public Bindings Binds;
     public readonly ConfigFile Config = new();
-    public Action Dump, Changed, OpenGallery, SetPositions, Generate, Shoot, Play, Bracket, Calibrate, TestFocus;
+    public Action Dump, Changed, OpenGallery, SetPositions, Generate, Shoot, Play, Bracket;
+    public Action<int, bool> TestFocus; // repetitions, try every pause
     public Action<bool> SetBracketEnd;
     public Action<Action> ConfirmManual; // warns, then runs the action if accepted
     public Func<bool, string> EndText;
@@ -35,7 +37,7 @@ public partial class SideMenu : HBoxContainer
     // rows that only do something: A (or a click) runs them, pressing right does not
     static readonly HashSet<string> Actions = new()
         { "Set positions", "Generate focus stack", "Shoot all positions", "Play", "Shoot", "Brightest", "Darkest", "Log camera values", "Gallery",
-          "Calibrate lens backlash", "Focus reliability test" };
+          "Short", "Full", "Fullest" };
     bool IsAction(Page page) => page.Name is "Controller" or "Keyboard" || Actions.Contains(page.Items[page.Row].Name);
 
     public override void _Ready()
@@ -215,6 +217,37 @@ public partial class SideMenu : HBoxContainer
             Set("ui", key, values[Math.Clamp(at + d, 0, values.Length - 1)]);
         });
 
+    int Colour(GuideOverlay.Zone zone) =>
+        Math.Clamp(Get("zone" + zone.Name + "Colour", zone.Colour), 0, GuideOverlay.Palette.Length - 1);
+
+    void ZonePage(List<Item> items, GuideOverlay.Zone zone)
+    {
+        string key = "zone" + zone.Name;
+        items.Add(Flag("Show", key, 0));
+        if (zone.Long == 0)
+        {
+            items.Add(Number("Ratio width", "zoneWidth", 7, 1, 1, 100));
+            items.Add(Number("Ratio height", "zoneHeight", 3, 1, 1, 100));
+        }
+        items.Add(new("Colour", () => Arrows(GuideOverlay.Palette[Colour(zone)].Name),
+            d => Set("ui", key + "Colour", Mathf.PosMod(Colour(zone) + d, GuideOverlay.Palette.Length)))
+            { Tint = () => GuideOverlay.Palette[Colour(zone)].Colour });
+
+        // the choices depend on the selected guide
+        System.Collections.Generic.List<Vector2> Places() => GuideOverlay.Positions(Get("guide", 0), PictureSize());
+        int At() => Math.Clamp(Get(key + "At", 0), 0, Places().Count - 1);
+        string Where()
+        {
+            var p = Places()[At()];
+            return At() == 0 ? "Centre" : $"{Mathf.RoundToInt(p.X * 100)}% , {Mathf.RoundToInt(p.Y * 100)}%";
+        }
+        items.Add(new("Position", () => Arrows(Where()), d => Set("ui", key + "At", Mathf.PosMod(At() + d, Places().Count))));
+        items.Add(Flag("Show guide", key + "Guide", 0));
+        items.Add(Steps("Guide opacity", key + "Opacity", 50, new[] { 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 }));
+    }
+
+    public Func<Vector2> PictureSize; // of the live view on screen
+
     void Open(string page)
     {
         var items = new List<Item>();
@@ -228,7 +261,22 @@ public partial class SideMenu : HBoxContainer
         {
             items.Add(Link("Zebras"));
             items.Add(Flag("Clipping", "clipping", 0));
+            int Guide() => Math.Clamp(Get("guide", 0), 0, GuideOverlay.Guides.Length - 1);
+            items.Add(new("Guides", () => Arrows(GuideOverlay.Guides[Guide()]),
+                d => Set("ui", "guide", Mathf.PosMod(Guide() + d, GuideOverlay.Guides.Length))));
+            items.Add(Link("Safe zones"));
+            items.Add(Number("Line thickness", "lineWidth", 1, 1, 1, 8));
         }
+        else if (page == "Safe zones")
+        {
+            foreach (var zone in GuideOverlay.Zones)
+            {
+                string name = zone.Name, key = "zone" + name;
+                items.Add(new(name, () => Get(key, 0) == 1 ? "On  >" : ">", d => { if (d > 0) Open(name); })
+                    { Tint = () => Get(key, 0) == 1 ? GuideOverlay.Palette[Colour(zone)].Colour : Colors.White });
+            }
+        }
+        else if (Array.Find(GuideOverlay.Zones, z => z.Name == page) is { } chosen) ZonePage(items, chosen);
         else if (page == "Zebras")
         {
             items.Add(Flag("Zebras", "zebraOn", 0));
@@ -269,8 +317,7 @@ public partial class SideMenu : HBoxContainer
                     if (manual) Switch();
                     else ConfirmManual(Switch);
                 }));
-            items.Add(new("Calibrate lens backlash", () => "", d => { if (d > 0 && manual) Calibrate(); }) { Disabled = !manual });
-            items.Add(new("Focus reliability test", () => "", d => { if (d > 0) TestFocus(); }));
+            items.Add(Link("Focus reliability test"));
             if (manual && MarkCount() == 2)
             {
                 items.Add(Number("Positions between", "stackCount", 5, 1, 1, 50));
@@ -286,6 +333,12 @@ public partial class SideMenu : HBoxContainer
             }
         }
         else if (page == "Multiple exposure") BracketPage(items);
+        else if (page == "Focus reliability test")
+        {
+            items.Add(new("Short", () => "", d => { if (d > 0) TestFocus(5, false); }));
+            items.Add(new("Full", () => "", d => { if (d > 0) TestFocus(10, false); }));
+            items.Add(new("Fullest", () => "", d => { if (d > 0) TestFocus(10, true); }));
+        }
         else if (page == "Timed sequence")
         {
             items.Add(Choice("Transition", "playEase", 1, "Linear", "Ease in-out"));
@@ -369,6 +422,7 @@ public partial class SideMenu : HBoxContainer
                 var line = open.List.GetChild<PanelContainer>(i + 1); // 0 is the template
                 line.GetNode<Label>("Pair/Name").Text = open.Items[i].Name;
                 line.GetNode<Label>("Pair/Value").Text = open.Items[i].Value();
+                line.GetNode<Label>("Pair/Value").SelfModulate = open.Items[i].Tint?.Invoke() ?? Colors.White;
                 line.AddThemeStyleboxOverride("panel", i == open.Row ? Selected : Normal);
                 line.Modulate = new Color(1, 1, 1, open.Items[i].Disabled ? 0.4f : 1);
             }
