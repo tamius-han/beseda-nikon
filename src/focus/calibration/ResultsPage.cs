@@ -136,7 +136,7 @@ public partial class ResultsPage : Control
             + (speed.FocusPause is int used ? $"  Focus test: {PauseText(used)}." : "")));
         FillTable(grid, Camera.TableRows(results));
         scroll.ScrollVertical = 0;
-        note.Text = $"{results.Model}, {results.Lens}.  Numbers are moves at that speed: worst error for walks, spread for the rest.  Focus test columns are points 1-5."
+        note.Text = $"{results.Model}, {results.Lens}.  Numbers are moves of 40 steps: worst error for walks, spread for the rest.  Focus test columns are points 1-5."
             + (results.Stopped == "" ? "" : $"\nStopped early: {results.Stopped}") + $"\nLog: {results.Log}";
         // only a finished test with a passing pause is worth keeping
         save.Disabled = results.Speeds.All(s => s.Pause == null) || results.Stopped != "";

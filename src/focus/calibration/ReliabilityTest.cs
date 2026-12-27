@@ -57,7 +57,9 @@ public partial class Camera
     public volatile TestResults Results;
     public volatile TestProgress Progress;
     public static readonly string[] TestNames =
-        ["Backlash at far", "Backlash at near", "Walk from near", "Walk from far", "Range near to far", "Range far to near", FocusRow];
+        ["Backlash at far", "Backlash at near", "Walk from near", "Walk from far", "Range near to far", "Range far to near",
+            "Mixed walk from near", "Mixed walk from far", FocusRow];
+    const int PerSpeed = 6, MixedMoves = 16; // the first PerSpeed tests run at every speed, the others once
     public const string FocusRow = "Focus test";
     public static readonly int[] Speeds = [480, 240, 120, MeasureStep]; // steps per move, fastest first
     const int MinMoves = 8; // fewer moves across the lens range tell nothing
@@ -75,8 +77,10 @@ public partial class Camera
 
     static int WalkUnit => 2;
     static int RangeUnit => 2 + Pauses.Length;
-    static int FocusUnit => 2 + 2 * Pauses.Length;
-    static int Block => FocusUnit; // so the focus points, run with the last speed, come after all blocks
+    static int MixedUnit => Block;
+    static int FocusUnit => Block + Pauses.Length;
+    static int Block => 2 + 2 * Pauses.Length; // what runs once, with the last speed, comes after all blocks
+    static int Once => Pauses.Length + Points;
     int Offset => Array.IndexOf(testResults.Steps, testStep) * Block; // where this speed's segments start
     static string Label(int pause) => pause < 0 ? "no pause" : $"{pause} ms pause";
 
@@ -90,14 +94,17 @@ public partial class Camera
             return new TestRow { Name = name, Gap = name == FocusRow,
                 Grades = (Grade[])from.Grades.Clone(), Spreads = (int[])from.Spreads.Clone() };
         }
-        return TestNames.SkipLast(1).SelectMany((name, t) => steps.Select((step, s) => Copy(s, t, $"{name}  {step}")))
-            .Append(Copy(steps.Length - 1, TestNames.Length - 1, FocusRow)).ToArray();
+        return TestNames.Take(PerSpeed).SelectMany((name, t) => steps.Select((step, s) => Copy(s, t, $"{name}  {step}")))
+            .Concat(TestNames.Skip(PerSpeed).Select((name, t) => Copy(steps.Length - 1, PerSpeed + t, name))).ToArray();
     }
 
-    // passed cleanly at a faster speed, so the short test only checks it once
-    bool Proven(int row, int i) => quick && testResults.Speeds
-        .Any(s => s.Step > testStep && s.Rows[row].Grades[i] == Grade.Pass);
-    int Runs(int row, int i) => Proven(row, i) ? 1 : testReps;
+    // Passed cleanly at a faster speed: the short test then runs it once, the full one twice.
+    // The mixed walks count any speed of their plain walk.
+    bool Proven(int row, int i) => !testFullest && testResults.Speeds.Any(s => row < PerSpeed
+        ? s.Step > testStep && s.Rows[row].Grades[i] == Grade.Pass
+        : s.Rows[row - 4].Grades[i] == Grade.Pass);
+    int ProvenRuns => quick ? 1 : 2;
+    int Runs(int row, int i) => Proven(row, i) ? ProvenRuns : testReps;
 
     // spots: x, y, zoom area of every focus point the user picked
     void ReliabilityTest(int reps, bool fullest, uint[] spots)
@@ -106,7 +113,7 @@ public partial class Camera
         var results = testResults = new TestResults { Model = Model, Lens = LensName };
         (testFullest, quick) = (fullest, !fullest && reps < 10);
         Results = null;
-        segments = new Grade[Speeds.Length * Block + Points];
+        segments = new Grade[Speeds.Length * Block + Once];
         (testStarted, moveCount, pausedMs, testReps, focusPause) = (System.Environment.TickCount64, 0, 0, reps, 50);
         Progress = null;
         try
@@ -115,9 +122,9 @@ public partial class Camera
             LensPosition = -1;
             CountRange();
             // a short lens range cannot take the top speed: use the fastest it can, if still above the next one
-            int fastest = Math.Min(Speeds[0], FocusRange / MinMoves);
+            int fastest = Math.Min(Speeds[0], FocusRange / MinMoves / MeasureStep * MeasureStep); // counted at the slowest
             results.Steps = fastest > Speeds[1] ? [fastest, .. Speeds[1..]] : Speeds[1..];
-            segments = new Grade[results.Steps.Length * Block + Points];
+            segments = new Grade[results.Steps.Length * Block + Once];
             foreach (int step in results.Steps) TestSpeed(step, spots);
             LensPosition = -1;
         }
@@ -140,7 +147,7 @@ public partial class Camera
         testRows = speed.Rows;
         foreach (var name in TestNames) speed.Rows.Add(new TestRow { Name = name });
         testResults.Speeds.Add(speed);
-        TestRow backFar = testRows[0], backNear = testRows[1], focus = testRows[6];
+        TestRow backFar = testRows[0], backNear = testRows[1], focus = testRows[^1];
         TestRow[] walks = [testRows[2], testRows[3]], ranges = [testRows[4], testRows[5]];
         var timing = walks.Concat(ranges).ToArray();
         List<int> deviations = new();
@@ -148,7 +155,7 @@ public partial class Camera
         if (moves < MinMoves) // too few moves in this lens to tell anything at this speed
         {
             foreach (var row in testRows) Array.Fill(row.Grades, Grade.Skipped);
-            Array.Fill(segments, Grade.Skipped, Offset, Block + (step == MeasureStep ? Points : 0));
+            Array.Fill(segments, Grade.Skipped, Offset, Block + (step == MeasureStep ? Once : 0));
             return;
         }
         try
@@ -190,7 +197,15 @@ public partial class Camera
                     return worst;
                 });
             }
-            (int up, int down)? reference = null; // counted slowly, for single runs to compare with
+            (int up, int down)? reference = null; // crossed slowly, for reduced runs to compare with
+            int most = (moves - 1) * step; // stops short of the other end, the rest is counted
+            (int up, int down) Cross(string name)
+            {
+                Move(1, most, name + " near to far");
+                int up = Count(1, name + " near to far, rest");
+                Move(-1, most, name + " far to near");
+                return (up, Count(-1, name + " far to near, rest"));
+            }
             for (int i = 0; i < Pauses.Length; i++)
             {
                 int pause = Pauses[i];
@@ -200,9 +215,9 @@ public partial class Camera
                     pauseAfterMove = SettlePause;
                     ToLimit(-1);
                     List<int> up = new(), down = new();
-                    if (runs == 1) // one count has no spread of its own
+                    if (runs < reps) // too few runs to trust their spread alone
                     {
-                        reference ??= (Count(1, "reference near to far"), Count(-1, "reference far to near"));
+                        reference ??= Cross("reference");
                         up.Add(reference.Value.up);
                         down.Add(reference.Value.down);
                     }
@@ -210,12 +225,14 @@ public partial class Camera
                     for (int r = 1; r <= runs; r++)
                     {
                         Publish(RangeUnit + i, $"Range, {Label(pause)}", r, runs);
-                        up.Add(Count(1, $"{r} near to far"));
-                        down.Add(Count(-1, $"{r} far to near"));
+                        var (there, back) = Cross($"{r}");
+                        up.Add(there);
+                        down.Add(back);
                     }
                     return [Spread(up), Spread(down)];
                 });
             }
+            if (step == MeasureStep) MixedWalks(testRows.GetRange(PerSpeed, 2).ToArray());
             if (step == MeasureStep) FocusTestPoints(speed, focus, timing, spots, moves, reps); // once is enough
         }
         finally
@@ -229,14 +246,14 @@ public partial class Camera
     }
 
     // From one end: random moves inside the range, then count back to that end.
-    // Returns how far off the count is, in moves.
+    // Returns how far off the count is.
     int Walk(int end, int moves, int pause, string name)
     {
         pauseAfterMove = SettlePause;
         ToLimit(end);
         pauseAfterMove = pause;
-        // half a move more, so that the count back does not end on a rounding edge
-        Move(-end, testStep / 2, name);
+        // half a counting move more, so that the count back does not end on a rounding edge
+        Move(-end, MeasureStep / 2, name);
         int at = 0; // whole moves away from the end
         for (int i = 0; i < Walks; i++)
         {
@@ -245,7 +262,47 @@ public partial class Camera
             Move(to > at ? -end : end, Math.Abs(to - at) * testStep, name);
             at = to;
         }
-        return Math.Abs(Count(end, name + " back") / testStep - at);
+        return Math.Abs(Count(end, name + " back") - at * testStep) / MeasureStep;
+    }
+
+    // the same with more moves, each at one of the run's speeds picked at random
+    int MixedWalk(int end, int pause, string name)
+    {
+        pauseAfterMove = SettlePause;
+        ToLimit(end);
+        pauseAfterMove = pause;
+        Move(-end, MeasureStep / 2, name);
+        int at = 0, far = FocusRange / MeasureStep - 2; // in counting moves
+        var steps = testResults.Steps;
+        for (int i = 0; i < MixedMoves; i++)
+        {
+            int to;
+            do to = Random.Shared.Next(1, far); while (to == at);
+            Move(to > at ? -end : end, Math.Abs(to - at) * MeasureStep, name, steps[Random.Shared.Next(steps.Length)]);
+            at = to;
+        }
+        return Math.Abs(Count(end, name + " back", true) - at * MeasureStep) / MeasureStep;
+    }
+
+    void MixedWalks(TestRow[] rows)
+    {
+        for (int i = 0; i < Pauses.Length; i++)
+        {
+            int pause = Pauses[i];
+            Level(i, rows, MixedUnit + i, () =>
+            {
+                int[] worst = [0, 0], runs = [Runs(PerSpeed, i), Runs(PerSpeed + 1, i)];
+                int most = runs.Max();
+                for (int r = 1; r <= most; r++)
+                {
+                    Publish(MixedUnit + i, $"Mixed speed walk, {Label(pause)}", r, most);
+                    for (int w = 0; w < 2; w++)
+                        if (r <= runs[w])
+                            worst[w] = Math.Max(worst[w], MixedWalk(w == 0 ? -1 : 1, pause, $"{r} {rows[w].Name}"));
+                }
+                return worst;
+            });
+        }
     }
 
     // How well autofocus finds the same spot again: focus each chosen point over and over,
@@ -272,7 +329,7 @@ public partial class Camera
                 pauseAfterMove = SettlePause;
                 FocusOn(x, y, area);
                 pauseAfterMove = pause;
-                int end = Count(-1, $"find focus point {p + 1}") / testStep <= moves / 2 ? -1 : 1;
+                int end = Count(-1, $"find focus point {p + 1}") / MeasureStep <= moves / 2 ? -1 : 1;
                 pauseAfterMove = SettlePause;
                 ToLimit(end);
                 List<int> found = new();
@@ -310,7 +367,7 @@ public partial class Camera
             : grades.Contains(Grade.Pass) ? Grade.Pass : Grade.Skipped;
     }
 
-    int Spread(List<int> counts) => (counts.Max() - counts.Min()) / testStep;
+    static int Spread(List<int> counts) => (counts.Max() - counts.Min()) / MeasureStep;
 
     // moves off: 0 passes, 1-2 warns, more (or -1, the test broke off) fails
     static void Judge(TestRow row, int i, int off)
@@ -331,29 +388,36 @@ public partial class Camera
         for (int s = current; s < segments.Length; s++)
         {
             if (segments[s] != Grade.Blank) continue;
-            int speed = Math.Min(s / Block, steps.Length - 1); // the focus points belong to the last one
-            int u = s - speed * Block, lensMoves = FocusRange / steps[speed];
+            int speed = Math.Min(s / Block, steps.Length - 1); // what runs once belongs to the last one
+            int u = s - speed * Block, step = steps[speed];
             int runs = s == current ? runsHere - run + 1 : testReps;
-            // the short test may well only need one run of what passed at a faster speed
-            if (s != current && quick && u >= WalkUnit && u < FocusUnit)
+            // the shorter tests may well need fewer runs of what already passed
+            if (s != current && !testFullest && u >= WalkUnit && u < FocusUnit)
             {
-                int i = (u - WalkUnit) % Pauses.Length, row = u < RangeUnit ? 2 : 4;
+                int i = (u - WalkUnit) % Pauses.Length, row = u >= RangeUnit && u < Block ? 4 : 2;
                 if (testResults.Speeds.Any(v => v.Rows[row].Grades[i] == Grade.Pass && v.Rows[row + 1].Grades[i] == Grade.Pass))
-                    runs = 1;
+                    runs = ProvenRuns;
             }
-            // rough number of moves in one run
-            double moves = u < RangeUnit ? (u < WalkUnit ? lensMoves : 5.0 * lensMoves)
-                : u < FocusUnit ? 2.0 * lensMoves : lensMoves / 2.0;
+            // rough number of moves in one run: walking about, and counting at the slowest speed
+            double range = FocusRange, all = range / MeasureStep;
+            var (moving, counting) = u < WalkUnit ? (range / step / 2, all / 2)
+                : u < RangeUnit ? (4.0 * range / step, all)
+                : u < Block ? (2.0 * range / step, 2.0 * step / MeasureStep)
+                : u < FocusUnit ? (10.0 * range / step, all)
+                : (0.0, all / 2);
             int pause = u < WalkUnit ? SettlePause : u >= FocusUnit ? focusPause
                 : Pauses[(u - WalkUnit) % Pauses.Length];
-            left += runs * moves * (overhead + Math.Max(0, pause));
+            int countPause = step == MeasureStep && u < MixedUnit ? pause : u >= FocusUnit ? focusPause : SettlePause;
+            left += runs * (moving * (overhead + Math.Max(0, pause)) + counting * (overhead + Math.Max(0, countPause)));
             if (u >= FocusUnit) left += runs * 2000; // autofocus itself
         }
         // the table as it stands, copied for the screen
-        int column = unit < WalkUnit ? 0 : unit < FocusUnit ? (unit - WalkUnit) % Pauses.Length : unit - FocusUnit;
-        int[] tests = unit < WalkUnit ? [unit] : unit < RangeUnit ? [2, 3] : unit < FocusUnit ? [4, 5] : [6];
+        int column = unit < WalkUnit ? 0 : unit < Block ? (unit - WalkUnit) % Pauses.Length
+            : unit < FocusUnit ? unit - MixedUnit : unit - FocusUnit;
+        int[] tests = unit < WalkUnit ? [unit] : unit < RangeUnit ? [2, 3] : unit < Block ? [4, 5]
+            : unit < FocusUnit ? [6, 7] : [8];
         var rows = TableRows(testResults);
-        var running = tests.Select(t => t == TestNames.Length - 1 ? t * steps.Length
+        var running = tests.Select(t => t >= PerSpeed ? PerSpeed * steps.Length + t - PerSpeed
             : t * steps.Length + Array.IndexOf(steps, testStep)).ToArray();
         // a test that has already failed is not being run, even beside one that is
         if (!testFullest && unit < FocusUnit)
@@ -361,7 +425,7 @@ public partial class Camera
                 if (rows[r].Grades.Take(column).Any(g => g is Grade.Fail or Grade.Skipped))
                     rows[r].Grades[column] = Grade.Skipped;
         Progress = new TestProgress((Grade[])segments.Clone(), current, (run - 1f) / runsHere,
-            unit < FocusUnit ? $"Speed {testStep}: {name}" : name,
+            unit < Block ? $"Speed {testStep}: {name}" : name,
             rows, running.Where(r => rows[r].Grades[column] == Grade.Blank).ToArray(), column,
             run, runsHere, testStarted, now, (long)left);
     }
@@ -379,27 +443,34 @@ public partial class Camera
     }
 
     // moves that are not counted; hitting a limit on the way shows up in the next count
-    void Move(int direction, int steps, string name)
+    void Move(int direction, int steps, string name, int speed = 0)
     {
+        if (speed == 0) speed = testStep;
         phase = name;
-        for (int left = steps; left > 0; left -= testStep)
+        for (int left = steps; left > 0; left -= speed)
         {
             Step();
-            if (!Drive(direction * Math.Min(testStep, left))) return;
+            if (!Drive(direction * Math.Min(speed, left))) return;
         }
     }
 
-    // steps to a limit, counted the same way as when measuring a position
-    int Count(int direction, string name)
+    // Steps to a limit, counted the same way as when measuring a position: at the slowest speed.
+    // settled: with the safe pause, so that only the moves before it are on trial
+    int Count(int direction, string name, bool? settled = null)
     {
         phase = name;
-        int steps = 0;
-        while (true)
+        int steps = 0, pause = pauseAfterMove;
+        if (settled ?? testStep != MeasureStep) pauseAfterMove = SettlePause;
+        try
         {
-            Step();
-            if (!Drive(direction * testStep)) return steps;
-            if ((steps += testStep) > 80_000) throw new InvalidDataException("lens did not report its limit");
+            while (true)
+            {
+                Step();
+                if (!Drive(direction * MeasureStep)) return steps;
+                if ((steps += MeasureStep) > 80_000) throw new InvalidDataException("lens did not report its limit");
+            }
         }
+        finally { pauseAfterMove = pause; }
     }
 
     void SaveLog(TestResults results)
@@ -410,7 +481,7 @@ public partial class Camera
             Directory.CreateDirectory(folder);
             results.Log = $"{folder}/focus_{DateTime.Now:yyyyMMdd_HHmmss}.csv";
             File.WriteAllLines(results.Log, trace);
-            File.WriteAllLines(Path.ChangeExtension(results.Log, ".txt"), results.Speeds.SelectMany(speed => speed.Rows.Where(row => speed.Step == MeasureStep || row.Name != FocusRow).Select(row =>
+            File.WriteAllLines(Path.ChangeExtension(results.Log, ".txt"), results.Speeds.SelectMany(speed => speed.Rows.Where((_, t) => speed.Step == MeasureStep || t < PerSpeed).Select(row =>
                 $"speed {speed.Step}, {row.Name}: " + string.Join("  ", row.Grades.Select((g, i) =>
                     $"{(Pauses[i] < 0 ? "none" : Pauses[i])}={(g is Grade.Blank or Grade.Skipped ? "-" : $"{row.Spreads[i]} {g}")}")))));
         }
