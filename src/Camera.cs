@@ -121,6 +121,8 @@ public partial class Camera
             Goal = -1; FocusRange = 0; LensPosition = -1;
             pending.Clear(); inFlight.Clear(); refused.Clear(); lastMode = 0; watch = default;
             if (Stacking) EndPlay("connection lost", true);
+            DropJobs(); // never resume a deletion on what may be another card
+            bool browsing = false; // live view is stopped meanwhile
             while (running)
             {
                 while (Commands.TryDequeue(out var c)) Execute(c.name, c.args);
@@ -139,11 +141,22 @@ public partial class Camera
                         Message = rc == 0x2001 ? "" : rc == 0xA00C ? "focus is at its limit" : $"manual focus: 0x{rc:X4}";
                     }
                 }
+                if (Environment.TickCount64 > nextRefresh) Refresh(); // also keeps the link alive
+                if (!Jobs.IsEmpty) JobStep();
+                var gallery = Gallery;
+                if (gallery != null != browsing)
+                {
+                    Ready();
+                    if (gallery != null) { io.Transact(0x9202, []); Latest = null; }
+                    else Call(0x9201);
+                    Ready();
+                    browsing = gallery != null;
+                }
+                if (gallery != null) { BrowseStep(gallery); continue; }
                 if (path != null) TickPlay();
                 if (zoomWanted >= 0) ApplyZoom();
                 if (Goal >= 0 && !Driving) SeekGoal();
                 if (pending.Count > 0) Verify();
-                if (Environment.TickCount64 > nextRefresh) Refresh();
                 var (code, data) = io.Transact(0x9203, []);
                 if (code == 0x2019) { Thread.Sleep(30); continue; }
                 if (code != 0x2001) throw new InvalidDataException($"live view 0x{code:X4}");
@@ -161,7 +174,7 @@ public partial class Camera
     void Execute(string name, uint[] a)
     {
         if (name == "point") io.Transact(0x9205, a);
-        else if (name == "af") { LensPosition = -1; Goal = -1; io.Transact(0x90C1, []); Ready(); }
+        else if (name == "af") { LensPosition = -1; Goal = -1; heading = 0; io.Transact(0x90C1, []); Ready(); }
         else if (name == "shoot") { io.Transact(0x9207, [0xFFFFFFFF, 0]); Ready(); }
         else if (name == "zoom") // a[0] = level, 0 = whole frame
         {
@@ -177,12 +190,18 @@ public partial class Camera
             Goal = -1; // manual focus wins
             var rc = io.Transact(0x9204, a).code;
             Driving = rc == 0x2001;
+            if (Driving) { heading = a[0] == 1 ? -1 : 1; endReached = 0; }
             mfMove = Driving ? (a[0] == 1 ? -(int)a[1] : (int)a[1]) : 0;
             if (!Driving) Message = $"manual focus refused (0x{rc:X4})";
         }
         else if (name == "stack") Stack(a);
         else if (name == "range") MeasureRange();
+        else if (name == "measure") MeasurePosition(a[0] == 1);
+        else if (name == "cal_close") MeasureClose();
+        else if (name == "cal_far") CalibrateBacklash(a);
+        else if (name == "reliability") ReliabilityTest();
         else if (name == "recall") Recall(a);
+        else if (name == "distances") MeasureDistances(a);
         else if (name == "afshoot") AutofocusShoot(a);
         else if (name == "bracket") Bracket(a);
         else if (name == "dump") Dump();
@@ -386,22 +405,39 @@ public partial class Camera
     }
 
     // Drive the lens (+ is farther) and wait. False when it ran into a limit.
+    int endReached; // direction of the limit the last move ran into, 0 = none
+
     bool Drive(int by)
     {
+        heading = Math.Sign(by);
+        bool leavingLimit = endReached == -Math.Sign(by);
+        endReached = 0;
         uint[] args = [by < 0 ? 1u : 2u, (uint)Math.Min(Math.Abs(by), 32767)];
         ushort rc = 0x2019;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         for (int i = 0; i < 100 && rc == 0x2019; i++)
         {
             rc = io.Transact(0x9204, args).code;
             if (rc == 0x2019) Thread.Sleep(30);
         }
-        for (int i = 0; i < 500 && rc == 0x2001; i++)
+        int polls = 0;
+        bool finished = rc != 0x2001;
+        for (; polls < 500 && !finished; polls++)
         {
             var state = io.Transact(0x90C8, []).code;
-            if (state != 0x2019) { rc = state; break; }
-            Thread.Sleep(20);
+            if (state != 0x2019) { rc = state; finished = true; }
+            else Thread.Sleep(20);
         }
-        if (rc == 0xA00C) return false;
+        if (!finished) rc = 0x2019; // still moving: not a completed move
+        trace?.Add($"{phase},{by},0x{rc:X4},{clock.ElapsedMilliseconds},{polls},{(rc == 0xA00C && leavingLimit ? 1 : 0)}");
+        if (rc == 0xA00C)
+        {
+            // The first move away from a limit is often answered with "end reached"
+            // although the lens does move: the other end is a whole range away.
+            if (leavingLimit) return true;
+            endReached = Math.Sign(by);
+            return false;
+        }
         if (rc != 0x2001) throw new InvalidDataException($"lens drive failed (0x{rc:X4})");
         return true;
     }
@@ -479,8 +515,17 @@ public partial class Camera
         Message = $"position {leg + 1}/{path.Length}   (B stops)";
         if (by == 0) { if (t >= 1) holdStart = now; return; }
         if (Math.Abs(by) < 4 && t < 1) return; // too small to be worth a command yet
-        var rc = io.Transact(0x9204, [by < 0 ? 1u : 2u, (uint)Math.Abs(by)]).code;
-        if (rc == 0x2001) { Moved += by; LensPosition += by; Driving = true; }
+        uint direction = by < 0 ? 1u : 2u;
+        if (Backlash > 0 && heading != 0 && heading != Math.Sign(by))
+        {
+            // take up the slack first; these steps do not count as movement
+            var taken = io.Transact(0x9204, [direction, (uint)Backlash]).code;
+            if (taken != 0x2019) heading = Math.Sign(by);
+            Driving = taken == 0x2001;
+            return;
+        }
+        var rc = io.Transact(0x9204, [direction, (uint)Math.Abs(by)]).code;
+        if (rc == 0x2001) { heading = Math.Sign(by); Moved += by; LensPosition += by; Driving = true; }
         else if (rc != 0x2019)
         {
             if (Math.Abs(by) < 4) holdStart = now; // the lens refuses tiny moves

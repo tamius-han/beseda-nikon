@@ -1,21 +1,52 @@
+; Engine configuration file.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
+
 config_version=5
 
+[Addons]
+
+ButtonPrompts/prompts/light_themed_keyboard_and_mouse=false
+ButtonPrompts/prompts/positional_controller_button_prompts=false
+ButtonPrompts/optional_supported_controllers/dualshock_4=true
+ButtonPrompts/optional_supported_controllers/dualshock_3=true
+ButtonPrompts/optional_supported_controllers/xbox_one=true
+ButtonPrompts/optional_supported_controllers/xbox_360=true
+ButtonPrompts/optional_supported_controllers/steam_deck=true
+ButtonPrompts/optional_supported_controllers/nintendo_switch=true
+
 [application]
+
 config/name="Beseda Nikon"
+run/main_scene="res://src/Main.tscn"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="beseda-nikon"
-run/main_scene="res://src/Main.tscn"
 config/features=PackedStringArray("4.8", "C#")
 
+[autoload]
+
+button_prompts_manager="*res://addons/button_prompts_for_godot/Scripts/button_prompts_manager.gd"
+
 [display]
+
 window/size/viewport_width=1280
 window/size/viewport_height=800
 window/size/mode=3
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 
-[rendering]
-environment/defaults/default_clear_color=Color(0, 0, 0, 1)
-
 [dotnet]
+
 project/assembly_name="Z50Remote"
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/button_prompts_for_godot/plugin.cfg")
+
+[rendering]
+
+environment/defaults/default_clear_color=Color(0, 0, 0, 1)

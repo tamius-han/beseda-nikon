@@ -4,12 +4,16 @@ using System.Collections.Generic;
 
 public partial class SideMenu : HBoxContainer
 {
-    record Item(string Name, Func<string> Value, Action<int> Change, Func<int, int> Size = null);
+    record Item(string Name, Func<string> Value, Action<int> Change, Func<int, int> Size = null)
+    {
+        public bool Disabled { get; init; } // greyed out
+    }
     // Size: the next increment in ms, set only for time values
     public Bindings Binds;
     public readonly ConfigFile Config = new();
-    public Action Dump, Changed, SetPositions, Generate, Shoot, Play, Bracket;
+    public Action Dump, Changed, OpenGallery, SetPositions, Generate, Shoot, Play, Bracket, Calibrate, TestFocus;
     public Action<bool> SetBracketEnd;
+    public Action<Action> ConfirmManual; // warns, then runs the action if accepted
     public Func<bool, string> EndText;
     public Func<string> BracketProblem;
     public Func<int> MarkCount;
@@ -28,6 +32,12 @@ public partial class SideMenu : HBoxContainer
 
     public bool Listening => listening != null;
 
+    // rows that only do something: A (or a click) runs them, pressing right does not
+    static readonly HashSet<string> Actions = new()
+        { "Set positions", "Generate focus stack", "Shoot all positions", "Play", "Shoot", "Brightest", "Darkest", "Log camera values", "Gallery",
+          "Calibrate lens backlash", "Focus reliability test" };
+    bool IsAction(Page page) => page.Name is "Controller" or "Keyboard" || Actions.Contains(page.Items[page.Row].Name);
+
     public override void _Ready()
     {
         panelTemplate = GetNode<PanelContainer>("%PanelTemplate");
@@ -39,6 +49,22 @@ public partial class SideMenu : HBoxContainer
     public void Load(Bindings binds)
     {
         Binds = binds;
+        // written out so it can be found and edited; no menu entry yet
+        if (!Config.HasSectionKey("gallery", "save_dir"))
+        {
+            Config.SetValue("gallery", "save_dir", "");
+            Config.Save("user://ui.cfg");
+        }
+        // Bindings saved while the gallery had its own button: the menu takes that
+        // button back, and the menu's old one quits
+        if (Config.HasSectionKey("pad", "gallery"))
+        {
+            var menuButton = Config.GetValue("pad", "gallery", 4);
+            Config.SetValue("pad", "quit", Config.GetValue("pad", "side", 6));
+            Config.SetValue("pad", "side", menuButton);
+            Config.EraseSectionKey("pad", "gallery");
+            Config.Save("user://ui.cfg");
+        }
         foreach (var (section, map) in new[] { ("pad", binds.Pad), ("keys", binds.Keys) })
             foreach (var a in new List<string>(map.Keys))
                 map[a] = Config.GetValue(section, a, map[a]).AsInt32();
@@ -113,7 +139,7 @@ public partial class SideMenu : HBoxContainer
             items.Add(Number("Range +/- EV", "bracketRange", 2, 1, 1, 5));
             items.Add(Number("Shots", "bracketShots", 3, 2, 3, 15));
         }
-        items.Add(new("Shoot", () => BracketProblem() ?? ">", d => { if (d > 0 && BracketProblem() == null) Bracket(); }));
+        items.Add(new("Shoot", () => BracketProblem() ?? "", d => { if (d > 0 && BracketProblem() == null) Bracket(); }));
     }
 
     // the mode decides which rows the page has
@@ -142,12 +168,17 @@ public partial class SideMenu : HBoxContainer
         if (Visible) Open("Menu");
     }
 
-    public void ShowAutomation()
+    public bool InAutomation => Visible && pages.Exists(p => p.Name == "Focus automation");
+
+    public void ShowAutomation() => ShowPage("Focus automation");
+
+    // reopen the menu on one of the main page's entries
+    public void ShowPage(string name)
     {
         if (Visible) Toggle();
         Toggle();
-        pages[0].Row = pages[0].Items.Count - 1; // "Focus automation" is last
-        Open("Focus automation");
+        pages[0].Row = pages[0].Items.FindIndex(i => i.Name == name);
+        Open(name);
     }
 
     public void Back()
@@ -189,10 +220,14 @@ public partial class SideMenu : HBoxContainer
         var items = new List<Item>();
         if (page == "Menu")
         {
+            items.Add(Flag("Histogram", "histogram", 0));
+            foreach (var p in new[] { "UI display", "Controls", "Overlays", "Multiple exposure", "Focus automation" }) items.Add(Link(p));
+            items.Add(new("Gallery", () => "", d => { if (d > 0) OpenGallery?.Invoke(); }));
+        }
+        else if (page == "Overlays")
+        {
             items.Add(Link("Zebras"));
             items.Add(Flag("Clipping", "clipping", 0));
-            items.Add(Flag("Histogram", "histogram", 0));
-            foreach (var p in new[] { "UI display", "Controls", "Overlays", "Focus automation" }) items.Add(Link(p));
         }
         else if (page == "Zebras")
         {
@@ -213,7 +248,7 @@ public partial class SideMenu : HBoxContainer
             string[] corners = { "Bottom right", "Bottom left", "Top right", "Top left" };
             items.Add(new("Histogram position", () => Arrows(corners[Get("histogramCorner", 0)]),
                 d => Set("ui", "histogramCorner", Mathf.PosMod(Get("histogramCorner", 0) + d, 4))));
-            items.Add(new("Log camera values", () => ">", d => { if (d > 0) Dump?.Invoke(); }));
+            items.Add(new("Log camera values", () => "", d => { if (d > 0) Dump?.Invoke(); }));
         }
         else if (page == "Controls") { items.Add(Link("Controller")); items.Add(Link("Keyboard")); }
         else if (page is "Controller" or "Keyboard")
@@ -225,23 +260,28 @@ public partial class SideMenu : HBoxContainer
         }
         else if (page == "Focus automation")
         {
-            items.Add(new("Set positions", () => ">", d => { if (d > 0) SetPositions?.Invoke(); }));
-            string State() => ">";
+            items.Add(new("Set positions", () => "", d => { if (d > 0) SetPositions?.Invoke(); }));
             bool manual = Get("focusMode", 0) == 1;
             items.Add(new("Focus mode", () => Arrows(Get("focusMode", 0) == 1 ? "Manual" : "AF"),
-                d => { Set("ui", "focusMode", 1 - Get("focusMode", 0)); Close(); Open("Focus automation"); }));
-            items.Add(Link("Multiple exposure"));
+                d =>
+                {
+                    void Switch() { Set("ui", "focusMode", 1 - Get("focusMode", 0)); Close(); Open("Focus automation"); }
+                    if (manual) Switch();
+                    else ConfirmManual(Switch);
+                }));
+            items.Add(new("Calibrate lens backlash", () => "", d => { if (d > 0 && manual) Calibrate(); }) { Disabled = !manual });
+            items.Add(new("Focus reliability test", () => "", d => { if (d > 0) TestFocus(); }));
             if (manual && MarkCount() == 2)
             {
                 items.Add(Number("Positions between", "stackCount", 5, 1, 1, 50));
-                items.Add(new("Generate focus stack", State, d => { if (d > 0 && MarksValid()) Generate(); }));
+                items.Add(new("Generate focus stack", () => "", d => { if (d > 0 && MarksValid()) Generate(); }));
             }
             if (MarkCount() >= 2)
             {
                 string[] orders = { "Back to front", "Front to back", "As saved" };
                 items.Add(new("Shot order", () => Arrows(orders[Get("shotOrder", 0)]),
                     d => Set("ui", "shotOrder", Mathf.PosMod(Get("shotOrder", 0) + d, 3))));
-                items.Add(new("Shoot all positions", State, d => { if (d > 0 && MarksValid()) Shoot(); }));
+                items.Add(new("Shoot all positions", () => "", d => { if (d > 0 && MarksValid()) Shoot(); }));
                 if (manual) items.Add(Link("Timed sequence"));
             }
         }
@@ -251,7 +291,7 @@ public partial class SideMenu : HBoxContainer
             items.Add(Choice("Transition", "playEase", 1, "Linear", "Ease in-out"));
             items.Add(Time("Transition time", "playMoveMs", 5000, 50, 120_000));
             items.Add(Time("Hold time", "playHoldMs", 2000, 0, 60_000));
-            items.Add(new("Play", () => MarksValid() ? ">" : "save positions again", d => { if (d > 0 && MarksValid()) Play(); }));
+            items.Add(new("Play", () => MarksValid() ? "" : "save positions again", d => { if (d > 0 && MarksValid()) Play(); }));
         }
         else items.Add(new("Nothing here yet", () => "", d => { }));
 
@@ -320,7 +360,7 @@ public partial class SideMenu : HBoxContainer
         {
             wait = Mathf.Lerp(0.4f, 0.1f, Math.Min(v.Length(), 1f));
             if (Math.Abs(v.Y) >= Math.Abs(v.X)) page.Row = Mathf.PosMod(page.Row + Math.Sign(v.Y), page.Items.Count);
-            else Change(Math.Sign(v.X));
+            else if (v.X < 0 || !IsAction(page)) Change(Math.Sign(v.X));
         }
         Position = new Vector2(Math.Min(12, GetViewportRect().Size.X - Size.X - 12), Position.Y);
         foreach (var open in pages)
@@ -330,6 +370,7 @@ public partial class SideMenu : HBoxContainer
                 line.GetNode<Label>("Pair/Name").Text = open.Items[i].Name;
                 line.GetNode<Label>("Pair/Value").Text = open.Items[i].Value();
                 line.AddThemeStyleboxOverride("panel", i == open.Row ? Selected : Normal);
+                line.Modulate = new Color(1, 1, 1, open.Items[i].Disabled ? 0.4f : 1);
             }
     }
 }

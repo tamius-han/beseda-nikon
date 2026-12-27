@@ -2,26 +2,32 @@ using Godot;
 
 public partial class DesktopWarning : CenterContainer
 {
-    ulong shownAt;
-    bool done;
+	ulong shownAt;
+	bool done;
 
-    public override void _Ready()
-    {
-        GetNode<Button>("%Ok").Pressed += Hide;
-        Hide();
-    }
+	Button ok;
+	public Bindings Binds;
 
-    public void Warn()
-    {
-        if (done) return; // once per run
-        done = true;
-        shownAt = Time.GetTicksMsec();
-        Show();
-    }
+	public override void _Ready()
+	{
+		ok = GetNode<Button>("%Ok");
+		DialogButtons.Outline(ok, Colors.White);
+		ok.Pressed += Hide;
+		Hide();
+	}
 
-    // ignore the rest of the burst that triggered the warning
-    public void Dismiss()
-    {
-        if (Time.GetTicksMsec() - shownAt > 700) Hide();
-    }
+	public void Warn()
+	{
+		if (done) return; // once per run
+		done = true;
+		shownAt = Time.GetTicksMsec();
+		DialogButtons.SetIcon(ok, Binds.Pad["shoot"]);
+		Show();
+	}
+
+	// ignore the rest of the burst that triggered the warning
+	public void Dismiss()
+	{
+		if (Time.GetTicksMsec() - shownAt > 700) Hide();
+	}
 }

@@ -8,7 +8,7 @@ public class Bindings
     public readonly Dictionary<string, int> Pad = new()
     { {"shoot",0}, {"center",1}, {"auto",2}, {"rotate",3}, {"side",4}, {"quit",6}, {"out",9}, {"in",10}, {"mf",17}, {"menu",104}, {"af",105} };
     public readonly Dictionary<string, int> Keys = new[]
-    { ("shoot",Key.Space), ("center",Key.C), ("auto",Key.X), ("rotate",Key.R), ("side",Key.Q), ("quit",Key.Escape),
+    { ("shoot",Key.Space), ("center",Key.C), ("auto",Key.X), ("rotate",Key.R), ("side",Key.Q), ("gallery",Key.G), ("quit",Key.Escape),
       ("out",Key.Minus), ("in",Key.Equal), ("mf",Key.M), ("menu",Key.Tab), ("af",Key.F) }.ToDictionary(p => p.Item1, p => (int)p.Item2);
     readonly HashSet<JoyAxis> pulled = new();
 

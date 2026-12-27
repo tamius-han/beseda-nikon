@@ -1,6 +1,7 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://src/FocusMarks.cs" id="1"]
+[ext_resource type="Script" path="res://addons/button_prompts_for_godot/Scripts/ui_button_prompt.gd" id="2"]
 
 [sub_resource type="Theme" id="theme"]
 default_font_size = 26
@@ -24,14 +25,73 @@ theme_override_font_sizes/font_size = 34
 text = "SET FOCUS POSITIONS"
 horizontal_alignment = 1
 
-[node name="List" type="PanelContainer" parent="."]
-unique_name_in_owner = true
+[node name="Panels" type="HBoxContainer" parent="."]
 offset_left = 12.0
-offset_top = 60.0
-offset_right = 392.0
-offset_bottom = 110.0
+offset_top = 200.0
+offset_right = 402.0
+offset_bottom = 260.0
+mouse_filter = 2
+theme_override_constants/separation = 8
 
-[node name="Rows" type="Label" parent="List"]
+[node name="List" type="PanelContainer" parent="Panels"]
 unique_name_in_owner = true
 layout_mode = 2
-text = "No positions yet"
+size_flags_vertical = 0
+
+[node name="Column" type="VBoxContainer" parent="Panels/List"]
+layout_mode = 2
+
+[node name="Title" type="Label" parent="Panels/List/Column"]
+layout_mode = 2
+text = "Current positions"
+
+[node name="Rows" type="VBoxContainer" parent="Panels/List/Column"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Options" type="PanelContainer" parent="Panels"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 0
+visible = false
+
+[node name="Column" type="VBoxContainer" parent="Panels/Options"]
+layout_mode = 2
+
+[node name="Title" type="Label" parent="Panels/Options/Column"]
+layout_mode = 2
+text = "Options"
+
+[node name="OptionRows" type="VBoxContainer" parent="Panels/Options/Column"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Sub" type="PanelContainer" parent="Panels"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 0
+visible = false
+
+[node name="Column" type="VBoxContainer" parent="Panels/Sub"]
+layout_mode = 2
+
+[node name="Title" type="Label" parent="Panels/Sub/Column"]
+layout_mode = 2
+
+[node name="SubRows" type="VBoxContainer" parent="Panels/Sub/Column"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Prompts" type="RichTextLabel" parent="."]
+unique_name_in_owner = true
+anchors_preset = 10
+anchor_right = 1.0
+offset_top = 70.0
+offset_bottom = 102.0
+mouse_filter = 2
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 6
+theme_override_font_sizes/normal_font_size = 18
+bbcode_enabled = true
+script = ExtResource("2")
+PROMPT_SCALE = 3.15

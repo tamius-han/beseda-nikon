@@ -7,41 +7,74 @@ using System.Linq;
 
 public partial class Camera
 {
-    // ---- manual mode: positions are measured back from the far limit ----
+    // ---- manual mode: positions are steps from the near limit ----
+
+    const int MeasureStep = 40; // measuring and zooming to a point move in these
+    public volatile bool FromLast; // zoom from where the lens is, not from the near limit
+    public volatile int Measured = -1; // result of MeasurePosition
+
+    public volatile int Backlash; // steps lost when the lens changes direction
+    int heading; // way the lens last moved: -1 nearer, 1 farther, 0 unknown
+
+    // measure where the lens is now, then zoom back there
+    void MeasurePosition(bool remeasureRange)
+    {
+        try
+        {
+            Message = "measuring position ...   (B stops)";
+            LensPosition = -1;
+            int steps = Distance();
+            LensPosition = 0;
+            Measured = steps;
+            if (remeasureRange) CountRange();
+            MoveTo(steps, remeasureRange); // the range is counted in bigger moves
+            Message = "position saved";
+        }
+        catch (InvalidDataException e) { Message = e.Message; }
+        finally { Stacking = false; }
+    }
 
     // count the lens range once, then park at the far limit
     void MeasureRange()
     {
         try
         {
-            Message = "measuring lens range...   (B stops)";
-            Home();
-            int range = 0;
-            while (Drive(200)) { Step(); range += 200; if (range > 80_000) throw new InvalidDataException("lens did not report its limit"); }
-            FocusRange = range;
-            LensPosition = FocusRange;
+            CountRange();
             Message = "lens at far limit";
         }
         catch (InvalidDataException e) { LensPosition = -1; Message = e.Message; }
         finally { Stacking = false; }
     }
 
-    // positions are only ever approached moving nearer, from the far limit
-    void MoveTo(int target)
+    // from the near limit to the far one, where it leaves the lens
+    void CountRange()
     {
-        if (FocusRange == 0) throw new InvalidDataException("lens range unknown: enter position mode again");
-        if (LensPosition < 0 || target > LensPosition)
-        {
-            Drive(32767);
-            LensPosition = FocusRange;
-        }
-        while (LensPosition - target >= 10)
+        Message = "measuring lens range...   (B stops)";
+        Home();
+        int range = 0;
+        while (Drive(200)) { Step(); range += 200; if (range > 80_000) throw new InvalidDataException("lens did not report its limit"); }
+        FocusRange = range;
+        LensPosition = range;
+    }
+
+    // before a change of direction, move the extra steps that do not move the lens
+    void TakeUp(int direction)
+    {
+        if (Backlash > 0 && heading != 0 && heading != direction) Drive(direction * Backlash);
+    }
+
+    // at measuring speed, either out from the near limit or straight from where the lens is
+    void MoveTo(int target, bool fromNearLimit = false)
+    {
+        if (fromNearLimit || !FromLast || LensPosition < 0) Home();
+        if (Math.Abs(target - LensPosition) >= 10) TakeUp(Math.Sign(target - LensPosition));
+        while (Math.Abs(target - LensPosition) >= 10)
         {
             Step();
-            int at = LensPosition, by = at - target >= 200 ? 200 : Math.Max(20, at - target);
+            int at = LensPosition, by = Math.Clamp(target - at, -MeasureStep, MeasureStep);
             LensPosition = -1; // unknown if the move fails
-            if (!Drive(-by)) throw new InvalidDataException("focus hit its limit");
-            LensPosition = at - by;
+            if (!Drive(by)) throw new InvalidDataException("focus hit its limit");
+            LensPosition = at + by;
         }
     }
 
@@ -53,8 +86,11 @@ public partial class Camera
         CancelStack = false;
         try
         {
-            if (LensPosition < 0) Message = "lens position unknown: enter position mode again";
-            else if (Math.Abs(goal - LensPosition) >= 10) MoveTo(goal);
+            if (LensPosition < 0 || Math.Abs(goal - LensPosition) >= 10)
+            {
+                MoveTo(goal);
+                Message = "";
+            }
         }
         catch (InvalidDataException e) { Message = e.Message; }
         if (Goal == goal) Goal = -1; // unless another position was picked meanwhile
@@ -84,14 +120,46 @@ public partial class Camera
         if (rc != 0x2001) throw new InvalidDataException($"camera zoom refused (0x{rc:X4})");
         Ready();
         io.Transact(0x9205, [x, y]);
-        for (long end = System.Environment.TickCount64 + 600; System.Environment.TickCount64 < end; Thread.Sleep(30))
-            Grab(); // show the zoomed picture before focusing
+        Settle(250);
         AutoFocus();
+        Settle(100);
+        AutoFocus(); // a second pass corrects a near miss
+    }
+
+    // wait, with the preview running
+    void Settle(int ms)
+    {
+        for (long end = System.Environment.TickCount64 + ms; System.Environment.TickCount64 < end; Thread.Sleep(30))
+            Grab();
+    }
+
+    public volatile int[] Distances; // result of MeasureDistances
+
+    // a = x, y, zoom area of every position
+    void MeasureDistances(uint[] a)
+    {
+        try
+        {
+            var result = new int[a.Length / 3];
+            for (int i = 0; i < result.Length; i++)
+            {
+                Message = $"measuring distance ... {i + 1}/{result.Length}   (B stops)";
+                Step();
+                FocusOn(a[i * 3], a[i * 3 + 1], a[i * 3 + 2]);
+                result[i] = Distance();
+            }
+            Distances = result;
+            Message = "positions ordered";
+        }
+        catch (InvalidDataException e) { Message = e.Message; }
+        finally { LensPosition = -1; Stacking = false; }
     }
 
     // like Do(0x90C1), but the preview keeps running while the camera focuses
     void AutoFocus()
     {
+        heading = 0; // the camera picks the direction
+        endReached = 0;
         ushort rc = 0x2019;
         for (int i = 0; i < 100 && rc == 0x2019; i++, Thread.Sleep(30))
             rc = io.Transact(0x90C1, []).code;
@@ -119,8 +187,53 @@ public partial class Camera
     int Distance()
     {
         int steps = 0;
-        while (Drive(-40)) { Step(); steps += 40; if (steps > 80_000) throw new InvalidDataException("lens did not report its limit"); }
+        while (Drive(-MeasureStep)) { Step(); steps += MeasureStep; if (steps > 80_000) throw new InvalidDataException("lens did not report its limit"); }
         return steps;
+    }
+
+    // ---- lens backlash calibration ----
+
+    public volatile int CalDistance = -1, CalBacklash = -1; // results, -1 = failed
+
+    void MeasureClose()
+    {
+        try
+        {
+            Message = "measuring position ...";
+            LensPosition = -1;
+            CalDistance = Distance();
+            LensPosition = 0;
+        }
+        catch (InvalidDataException e) { Message = e.Message; }
+        finally { Stacking = false; }
+    }
+
+    // a = x, y, zoom area, distance of the close point, then x, y, zoom area of the far one.
+    // Focus on the closer point, zoom out to the farther one and measure it again.
+    void CalibrateBacklash(uint[] a)
+    {
+        try
+        {
+            Message = "measuring position ...";
+            LensPosition = -1;
+            var first = (x: a[0], y: a[1], area: a[2], distance: (int)a[3]);
+            var second = (x: a[4], y: a[5], area: a[6], distance: Distance());
+            var (near, far) = first.distance <= second.distance ? (first, second) : (second, first);
+            if (far.distance - near.distance < 2 * MeasureStep)
+                throw new InvalidDataException("the two points are at the same distance");
+            Message = "calibrating lens backlash ...";
+            FocusOn(near.x, near.y, near.area);
+            for (int left = far.distance - near.distance; left > 0; left -= MeasureStep)
+            {
+                Step();
+                if (!Drive(Math.Min(MeasureStep, left))) throw new InvalidDataException("focus hit its limit");
+            }
+            Settle(250);
+            CalBacklash = Math.Max(0, far.distance - Distance());
+            LensPosition = 0;
+        }
+        catch (InvalidDataException e) { Message = e.Message; }
+        finally { Stacking = false; }
     }
 
     HashSet<uint> CardObjects()

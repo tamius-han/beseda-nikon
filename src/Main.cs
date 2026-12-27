@@ -1,4 +1,5 @@
 using Godot;
+using System.Linq;
 using System;
 using System.Buffers.Binary;
 
@@ -9,8 +10,12 @@ public partial class Main : Node2D
     Line2D box;
     Label hud;
     Menu menu;
-    QuitDialog quit;
+    ConfirmDialog dialog;
     SideMenu side;
+    Gallery gallery;
+    bool stickLogged;
+    ulong sideDownAt; // View is down and not yet a tap or a hold; 0 = no
+    const ulong HoldMs = 600;
     FocusMarks marks;
     bool measuring;
     int lastFocusMode = -1;
@@ -19,7 +24,7 @@ public partial class Main : Node2D
     Histogram histogram;
     ShaderMaterial zebra;
     readonly Bindings binds = new();
-    DesktopWarning warning;
+    bool desktopWarned; // once per run
     ulong padAt, keyAt;
     bool padSeen;
     bool l2Held;
@@ -53,8 +58,9 @@ public partial class Main : Node2D
         cam = new Camera(mode);
         menu = GetNode<Menu>("UI/Menu");
         menu.Cam = cam;
-        quit = GetNode<QuitDialog>("UI/QuitDialog");
-        warning = GetNode<DesktopWarning>("UI/DesktopWarning");
+        dialog = GetNode<ConfirmDialog>("UI/ConfirmDialog");
+        dialog.Binds = binds;
+        DialogButtons.UsingPad = Input.GetConnectedJoypads().Count > 0;
         T Add<T>(string scene) where T : Node
         {
             var node = GD.Load<PackedScene>(scene).Instantiate<T>();
@@ -67,6 +73,16 @@ public partial class Main : Node2D
         side.Load(binds);
         marks = Add<FocusMarks>("res://src/FocusMarks.tscn");
         side.SetPositions = EnterPositions;
+        side.OpenGallery = OpenGallery;
+        side.Calibrate = () => StartCalibration(1);
+        side.TestFocus = () => StartCalibration(Testing);
+        side.ConfirmManual = onContinue => dialog.Warn(
+            "Camera and lenses often do not report reliable focus position information. Manual focus mode can therefore be [b]very[/b] unreliable, to the point of not being useful at all.",
+            onContinue);
+        marks.Side = side;
+        marks.Picked = GoToSelected;
+        marks.SortAsked = () => OrderByDistance(side.Get("positionsSort", 0) == 0);
+        marks.ClearAsked = () => dialog.Open("Clear all positions?", () => marks.Clear());
         side.MarkCount = () => marks.Marks.Count;
         side.MarksValid = () => true; // positions are absolute
         side.Generate = () => { marks.Fill(side.Get("stackCount", 5)); side.ShowAutomation(); };
@@ -83,12 +99,16 @@ public partial class Main : Node2D
         GetNode("UI").AddChild(histogram = new Histogram { Position = new Vector2(12, 500) });
         view.Material = zebra = new ShaderMaterial { Shader = GD.Load<Shader>("res://src/zebra.gdshader") };
         ApplySettings();
+        gallery = new Gallery();
+        gallery.Init(cam);
+        GetNode("UI").AddChild(gallery);
+        GetNode("UI").MoveChild(gallery, dialog.GetIndex()); // over the live view UI, under the dialogs
         GetTree().AutoAcceptQuit = false; // ask first when the window is closed
     }
 
     public override void _Notification(int what)
     {
-        if (what == NotificationWMCloseRequest) quit.Open();
+        if (what == NotificationWMCloseRequest) AskQuit();
     }
 
     public override void _ExitTree() => cam.Stop();
@@ -105,31 +125,31 @@ public partial class Main : Node2D
         bool keysOnly = !padSeen && OS.GetDistributionName() == "SteamOS";
         if (twin || keysOnly)
         {
-            quit.Hide(); // Esc from the B button may just have opened it
-            warning.Warn();
+            if (dialog.ShowingNotice) return;
+            dialog.Hide(); // Esc from the B button may just have opened it
+            if (desktopWarned) return;
+            desktopWarned = true;
+            dialog.Notice("The Steam Deck controls are in desktop mode.\nSwitch to gamepad mode, or buttons will misbehave.");
         }
     }
 
     public override void _UnhandledInput(InputEvent e)
     {
+        DialogButtons.Track(e);
         DetectDesktopMode(e);
+        if (gallery.Visible && e is InputEventJoypadMotion { Axis: JoyAxis.LeftX } motion)
+        {
+            bool pushed = Math.Abs(motion.AxisValue) > 0.5f;
+            if (pushed && !stickLogged) GD.Print($"{Time.GetTicksMsec()} left stick X = {motion.AxisValue}");
+            stickLogged = pushed;
+        }
         int padCode = binds.PadCode(e), keyCode = Bindings.KeyCode(e);
         if (side.Listening) { side.Capture(padCode, keyCode); return; }
         string a = binds.Action(padCode, keyCode);
-        if (side.Visible && padCode == (int)JoyButton.DpadLeft && !quit.Visible && !warning.Visible) { side.Back(); return; }
+        if (side.Visible && padCode == (int)JoyButton.DpadLeft && !dialog.Visible) { side.Back(); return; }
         if (padCode >= 0 || keyCode >= 0) GD.Print($"{Time.GetTicksMsec()} {e.AsText()} -> {a}");
-        if (warning.Visible)
-        {
-            if (a is "shoot" or "center" or "quit" || keyCode == (int)Key.Enter) warning.Dismiss();
-            return;
-        }
-        if (marks.Visible && !menu.Visible && !quit.Visible)
-        {
-            if (e is InputEventJoypadButton { Pressed: true, ButtonIndex: JoyButton.DpadUp } or InputEventKey { Pressed: true, Keycode: Key.Up }) { marks.Select(-1); GoToSelected(); }
-            if (e is InputEventJoypadButton { Pressed: true, ButtonIndex: JoyButton.DpadDown } or InputEventKey { Pressed: true, Keycode: Key.Down }) { marks.Select(1); GoToSelected(); }
-            if (e is InputEventJoypadButton { Pressed: true, ButtonIndex: JoyButton.DpadLeft } or InputEventKey { Pressed: true, Keycode: Key.Left }) { marks.SelectAlongBar(-1); GoToSelected(); }
-            if (e is InputEventJoypadButton { Pressed: true, ButtonIndex: JoyButton.DpadRight } or InputEventKey { Pressed: true, Keycode: Key.Right }) { marks.SelectAlongBar(1); GoToSelected(); }
-        }
+        // before the burst filter below: the notice does its own
+        if (dialog.ShowingNotice) { dialog.Handle(e, a); return; }
 
         // one physical press can arrive as a burst, or as both a button and a key
         if (a != null)
@@ -140,8 +160,31 @@ public partial class Main : Node2D
             lastSeen[a] = now;
             if (repeat) return;
         }
-        if (quit.Visible) { quit.Handle(e, a); return; }
-        if (a == "quit") { quit.Open(); return; }
+        if (calibrating > 0 && stacking)
+        {
+            // no input while the calibration measures; the long test can be stopped
+            if (calibrating == Testing && a == "center") cam.CancelStack = true;
+            return;
+        }
+        if (dialog.Visible) { dialog.Handle(e, a); return; }
+        if (a == "quit") { AskQuit(); return; }
+        // zoom and rotate carry on to their usual handling
+        if (calibrating > 0 && a is not ("in" or "out" or "rotate")) { CalibrationInput(a); return; }
+        // tap or hold is decided in _Process; in the gallery a press just closes it
+        if (a == "side" && !gallery.Visible) { sideDownAt = Time.GetTicksMsec(); return; }
+        if (gallery.Visible)
+        {
+            if (a is "gallery" or "side") gallery.Close();
+            if (a == "shoot") gallery.Accept();
+            if (a == "auto") AskDelete();
+            if (a == "rotate") Download();
+            if (a == "center") gallery.Back();
+            if (a is "in" or "out") gallery.Zoom(a == "in" ? 1 : -1);
+            if (e is InputEventJoypadButton { Pressed: true, ButtonIndex: JoyButton.DpadLeft } or InputEventKey { Pressed: true, Echo: false, Keycode: Key.Left }) gallery.Flip(-1);
+            if (e is InputEventJoypadButton { Pressed: true, ButtonIndex: JoyButton.DpadRight } or InputEventKey { Pressed: true, Echo: false, Keycode: Key.Right }) gallery.Flip(1);
+            if (!gallery.Visible) LeftGallery();
+            return;
+        }
         if (stacking)
         {
             if (a == "center") cam.CancelStack = true;
@@ -149,18 +192,18 @@ public partial class Main : Node2D
         }
         if (a == "menu")
         {
+            if (marks.Visible) { if (!stacking) marks.ToggleOptions(); return; } // L2: position options
             if (side.Visible) side.Toggle();
             menu.Toggle();
             return;
         }
-        if (a == "side")
+        if (a == "gallery")
         {
-            if (marks.Visible) return;
-            if (menu.Visible) menu.Toggle();
-            side.Toggle();
+            OpenGallery();
             return;
         }
-        if (side.Visible)
+        // R2 still focuses from menu pages outside focus automation
+        if (side.Visible && (a != "af" || side.InAutomation))
         {
             if (a == "shoot") side.Change(1);
             if (a == "center") side.Back();
@@ -168,12 +211,16 @@ public partial class Main : Node2D
         }
         if (marks.Visible && !menu.Visible)
         {
-            if (a == "shoot") { SavePosition(); return; }
-            if (a == "auto") { marks.Delete(); return; }
+            if (a == "shoot")
+            {
+                if (marks.InOptions) marks.Activate();
+                else SavePosition();
+                return;
+            }
+            if (a == "auto") { if (!marks.InOptions) marks.Delete(); return; }
             if (a == "center")
             {
-                marks.Back();
-                if (!marks.Visible) side.ShowAutomation();
+                if (!marks.Back()) side.ShowAutomation();
                 return;
             }
         }
@@ -190,13 +237,7 @@ public partial class Main : Node2D
             lastSent = -Vector2.One;
             cam.Commands.Enqueue(("zoom", [(uint)zoom])); // the camera may drop zoom on capture
         }
-        if (a == "af" && ManualFocus) cam.Message = "R2 is off in manual focus mode: use L4";
-        else if (a == "af")
-        {
-            SendPoint(point);
-            cam.Commands.Enqueue((a, []));
-            if (zoom > 0) SendPoint(look);
-        }
+        if (a == "af") TryAutofocus();
         if (a == "rotate")
         {
             forced = forced switch { null => 0, 0 => 90, 90 => -90, _ => null };
@@ -213,6 +254,93 @@ public partial class Main : Node2D
         }
     }
 
+    // Manual focus mode: R2 is off while setting positions, and elsewhere it asks
+    // before discarding the saved ones. (The focus automation menu never gets here.)
+    void TryAutofocus()
+    {
+        if (ManualFocus && marks.Visible) cam.Message = "R2 is off in manual focus mode: use L4";
+        else if (ManualFocus && marks.Marks.Count > 0)
+            dialog.Warn("You have set focus positions. Using autofocus will clear your saved positions.",
+                () => marks.Clear(), "Clear positions");
+        else
+        {
+            SendPoint(point);
+            cam.Commands.Enqueue(("af", []));
+            if (zoom > 0) SendPoint(look);
+        }
+    }
+
+    void AskQuit()
+    {
+        int left = cam.Jobs.Count;
+        var warning = left > 0 ? $"\n{left} download(s) or deletion(s) not finished" : "";
+        dialog.Open("Exit Beseda Nikon?" + warning, () => GetTree().Quit());
+    }
+
+    void AskDelete()
+    {
+        if (gallery.Current is not { } photo) return;
+        bool raw = System.IO.Path.GetExtension(photo.Name).ToUpperInvariant() is ".NEF" or ".NRW";
+        var note = raw ? "This RAW file has no JPEG copy." : "Its RAW file is deleted too, if there is one.";
+        dialog.Open($"Delete {photo.Name}?\n{note}",
+            () => cam.Jobs.Enqueue(new CardJob(photo, null)));
+    }
+
+    void Download()
+    {
+        if (gallery.Current is not { } photo) return;
+        var folder = SaveFolder();
+        if (folder == null) cam.Message = "no usable pictures folder: set save_dir in ui.cfg";
+        else cam.Jobs.Enqueue(new CardJob(photo, folder));
+    }
+
+    // [gallery] save_dir in ui.cfg; empty means the system's pictures folder
+    string SaveFolder()
+    {
+        var folder = side.Config.GetValue("gallery", "save_dir", "").AsString().Trim();
+        if (folder == "") folder = OS.GetSystemDir(OS.SystemDir.Pictures);
+        else if (folder == "~" || folder.StartsWith("~/"))
+            folder = System.Environment.GetFolderPath(System.Environment.SpecialFolder.UserProfile) + folder[1..];
+        return System.IO.Path.IsPathFullyQualified(folder) ? folder : null;
+    }
+
+    void OpenGallery()
+    {
+        if (marks.Visible || stacking) return;
+        if (menu.Visible) menu.Toggle();
+        if (side.Visible) side.Toggle();
+        histogram.Visible = false;
+        gallery.Open();
+    }
+
+    // a short press of View toggles the menu, holding it opens the gallery
+    void CheckView()
+    {
+        if (sideDownAt == 0) return;
+        if (dialog.Visible) sideDownAt = 0;
+        else if (!binds.Held("side"))
+        {
+            sideDownAt = 0;
+            if (stacking || marks.Visible) return;
+            if (menu.Visible) menu.Toggle();
+            side.Toggle();
+        }
+        else if (Time.GetTicksMsec() - sideDownAt >= HoldMs)
+        {
+            sideDownAt = 0;
+            OpenGallery();
+        }
+    }
+
+    // live view comes back: restore what the screen and camera had
+    void LeftGallery()
+    {
+        histogram.Visible = side.Get("histogram", 0) == 1;
+        cam.Commands.Enqueue(("zoom", [(uint)zoom]));
+        lastSent = -Vector2.One;
+    }
+
+    bool panned; // the view was last moved with the left stick
     bool ManualFocus => side.Get("focusMode", 0) == 1;
 
     void EnterPositions()
@@ -220,6 +348,7 @@ public partial class Main : Node2D
         side.Toggle();
         marks.Manual = ManualFocus;
         marks.Enter();
+        ShowPrompts();
         // manual positions are counted from the far limit, so go there first
         if (ManualFocus) Run("range", []);
     }
@@ -232,16 +361,30 @@ public partial class Main : Node2D
         cam.Commands.Enqueue((name, args));
     }
 
+    bool? ordering; // AF positions have to be measured before they can be ordered
+
+    void OrderByDistance(bool backToFront)
+    {
+        if (ManualFocus) { marks.SetDistances(marks.Marks.ConvertAll(m => m.Steps).ToArray()); return; }
+        if (cam.Status != "" || stacking) return;
+        var spots = new System.Collections.Generic.List<uint>();
+        foreach (var m in marks.Marks) spots.AddRange([(uint)m.Point.X, (uint)m.Point.Y, AreaOf(m.Zoom)]);
+        ordering = backToFront;
+        cam.Distances = null;
+        Run("distances", spots.ToArray());
+    }
+
     // recall the selected position
     void GoToSelected()
     {
         var mark = marks.Current;
         if (mark == null || stacking || cam.Status != "") return;
         if (ManualFocus) { cam.Goal = mark.Steps; return; }
-        point = look = mark.Point;
+        point = mark.Point;
+        look = mark.Look;
         zoom = mark.Zoom;
         headerArea = Vector2.Zero;
-        lastSent = point; // the camera thread places the point itself
+        lastSent = -Vector2.One; // afterwards the view goes back where it was
         cam.Commands.Enqueue(("recall", [(uint)point.X, (uint)point.Y, AreaOf(zoom)]));
     }
 
@@ -252,9 +395,25 @@ public partial class Main : Node2D
     void SavePosition()
     {
         if (cam.Status != "" || cam.Driving || cam.Goal >= 0) return;
-        if (!ManualFocus) marks.Add(point, -1, zoom);
-        else if (cam.LensPosition >= 0) marks.Add(point, cam.LensPosition, zoom);
-        else cam.Message = "lens position unknown: leave this mode and enter it again";
+        if (!ManualFocus) marks.Add(point, -1, zoom, look);
+        else
+        {
+            var spot = (point, zoom, look);
+            if (cam.FocusRange > 0) MeasureSpot(spot, false);
+            else dialog.Open("Lens range unknown.\nRe-measure range after setting zoom position?",
+                () => MeasureSpot(spot, true), () => MeasureSpot(spot, false));
+        }
+    }
+
+    (Vector2 Point, int Zoom, Vector2 Look)? saving; // spot waiting for its measurement
+
+    // the position is added once the camera has measured it (FinishStack)
+    void MeasureSpot((Vector2 Point, int Zoom, Vector2 Look) spot, bool remeasureRange)
+    {
+        if (cam.Status != "" || stacking) return;
+        saving = spot;
+        cam.Measured = -1;
+        Run("measure", [remeasureRange ? 1u : 0u]);
     }
 
     void StartStack()
@@ -262,9 +421,18 @@ public partial class Main : Node2D
         if (cam.Status != "" || cam.Driving) return; // not connected, or lens busy
         if (!ManualFocus)
         {
+            // Already sorted: shoot in that order instead of measuring everything again.
+            // "As saved" (2) still means the order the positions were added in.
+            int shotOrder = side.Get("shotOrder", 0);
+            var shots = marks.Marks.ToList();
+            if (shotOrder != 2 && shots.All(m => m.Order > 0))
+            {
+                shots = shots.OrderBy(m => m.Order).ToList();
+                shotOrder = 2; // tells the camera not to sort
+            }
             var spots = new System.Collections.Generic.List<uint>
-                { (uint)side.Get("shotOrder", 0), (uint)whole.X, (uint)whole.Y };
-            foreach (var m in marks.Marks)
+                { (uint)shotOrder, (uint)whole.X, (uint)whole.Y };
+            foreach (var m in shots)
             {
                 uint area = AreaOf(m.Zoom);
                 spots.AddRange([(uint)m.Point.X, (uint)m.Point.Y, area]);
@@ -307,11 +475,17 @@ public partial class Main : Node2D
     void FinishStack()
     {
         stacking = false;
-        bracketing = false; // lens position no longer known
+        if (ordering != null) marks.SetDistances(cam.Distances);
+        ordering = null;
+        if (saving is { } spot && cam.Measured >= 0) marks.Add(spot.Point, cam.Measured, spot.Zoom, spot.Look);
+        saving = null;
         cam.Commands.Enqueue(("zoom", [(uint)zoom]));
         lastSent = -Vector2.One;
-        if (!measuring) side.ShowAutomation();
+        if (bracketing) side.ShowPage("Multiple exposure");
+        else if (!measuring) side.ShowAutomation();
+        bracketing = false;
         measuring = false;
+        if (calibrating > 0) CalibrationMeasured();
     }
 
     int messageCount;
@@ -329,7 +503,7 @@ public partial class Main : Node2D
         hud.Text = text;
         hud.Visible = text != "";
         hud.Size = Vector2.Zero; // shrink to the text
-        hud.Position = new Vector2((GetViewportRect().Size.X - hud.Size.X) / 2, 80);
+        hud.Position = new Vector2((GetViewportRect().Size.X - hud.Size.X) / 2, marks.Visible || calibrating > 0 ? GetViewportRect().Size.Y - 170 : 80);
         if (Input.IsKeyPressed(Key.F9) && !dumpHeld) cam.Commands.Enqueue(("dump", []));
         dumpHeld = Input.IsKeyPressed(Key.F9);
     }
@@ -340,6 +514,8 @@ public partial class Main : Node2D
         // positions saved in one focus mode mean nothing in the other
         if (marks != null && lastFocusMode >= 0 && lastFocusMode != side.Get("focusMode", 0)) marks.Marks.Clear();
         lastFocusMode = side.Get("focusMode", 0);
+        cam.FromLast = side.Get("zoomFrom", 0) == 1;
+        cam.Backlash = side.Get("backlash", 0);
         histogram.Visible = side.Get("histogram", 0) == 1;
         bool stripes = side.Get("zebraOn", 0) == 1;
         zebra.SetShaderParameter("high", stripes ? side.Get("zebraHi", 95) / 100f : 2f);
@@ -351,6 +527,7 @@ public partial class Main : Node2D
         menu.CustomMinimumSize = new Vector2(font * 15, 0);
         menu.ResetSize();
         side.SetWidth(font * 15);
+        dialog.SetTextSize(font);
     }
 
     void SendPoint(Vector2 p)
@@ -367,22 +544,19 @@ public partial class Main : Node2D
 
     Vector2 ClampView(Vector2 v) => v.Clamp(Area() / 2, whole - Area() / 2);
 
-    // Left stick: move the view; the spot moves only once it reaches an edge
+    // Left stick: move the spot and keep it in the middle of the view.
+    // Near an edge the view stops (each axis separately) and only the spot moves.
     void Pan(Vector2 by)
     {
-        var moved = ClampView(look + by);
-        point += by - (moved - look); // whatever the view could not move
-        look = moved;
-        Vector2 half = Area() / 2, margin = Area() * 0.1f;
-        var lo = look - half;
-        var hi = look + half;
-        point.X = Math.Clamp(point.X, lo.X <= 1 ? 0 : lo.X + margin.X, hi.X >= whole.X - 1 ? whole.X - 1 : hi.X - margin.X);
-        point.Y = Math.Clamp(point.Y, lo.Y <= 1 ? 0 : lo.Y + margin.Y, hi.Y >= whole.Y - 1 ? whole.Y - 1 : hi.Y - margin.Y);
+        point = (point + by).Clamp(Vector2.Zero, whole - Vector2.One);
+        look = ClampView(point);
+        panned = true;
     }
 
     // Right stick: move the spot; the view follows when it gets near an edge
     void MoveSpot(Vector2 by)
     {
+        panned = false;
         point = (point + by).Clamp(Vector2.Zero, whole - Vector2.One);
         var room = Area() * 0.4f;
         look = ClampView(look.Clamp(point - room, point + room));
@@ -406,6 +580,21 @@ public partial class Main : Node2D
 
     public override void _Process(double delta)
     {
+        CheckView();
+        if (gallery.Visible)
+        {
+            var stick = Vector2.Zero;
+            foreach (int pad in Input.GetConnectedJoypads())
+            {
+                var right = new Vector2(Input.GetJoyAxis(pad, JoyAxis.RightX), Input.GetJoyAxis(pad, JoyAxis.RightY));
+                if (right.Length() > 0.15f) stick += right;
+            }
+            stick.X += (Input.IsKeyPressed(Key.D) ? 1 : 0) - (Input.IsKeyPressed(Key.A) ? 1 : 0);
+            stick.Y += (Input.IsKeyPressed(Key.S) ? 1 : 0) - (Input.IsKeyPressed(Key.W) ? 1 : 0);
+            if (!dialog.Visible) gallery.Step(delta, stick);
+            hud.Visible = false;
+            return;
+        }
         var f = cam.Latest;
         view.Visible = f != null;
         if (f != null && f != shown)
@@ -423,16 +612,19 @@ public partial class Main : Node2D
         if (forced != null) rot = forced.Value;
         else if (shown != null && view.Texture != null) ReadHeader(shown.Header, view.Texture.GetWidth(), view.Texture.GetHeight());
 
-        if (menu.Visible && !quit.Visible) menu.Step(delta);
-        if (side.Visible && !quit.Visible) side.Step(delta);
+        if (menu.Visible && !dialog.Visible) menu.Step(delta);
+        if (side.Visible && !dialog.Visible) side.Step(delta);
+        if (marks.Visible && !dialog.Visible && !stacking) marks.Step(delta);
         if (stacking && !cam.Stacking) FinishStack();
         var free = GetViewportRect().Size - new Vector2(256 + 12, 100 + 12);
         int corner = side.Get("histogramCorner", 0);
         // on the same edge as the info bar, step past it
         bool shared = side.Get("info", 1) == 1 && (corner >= 2) == (side.Get("overlayTop", 0) == 1);
-        float clear = shared ? info.Block + side.Get("overlayPad", side.Get("overlaySize", 32) / 2) : 0;
+        // one overlay padding between the screen edge and the bar, another up to the histogram
+        int gap = side.Get("overlayPad", side.Get("overlaySize", 32) / 2);
         histogram.Position = new Vector2(corner % 2 == 0 ? free.X : 12,
-            corner < 2 ? Math.Min(free.Y, GetViewportRect().Size.Y - clear - 112) : Math.Max(60, clear + 12));
+            !shared ? (corner < 2 ? free.Y : 60)
+            : corner < 2 ? GetViewportRect().Size.Y - info.Block - 2 * gap - 100 : info.Block + 2 * gap);
         info.Visible = !menu.Visible && side.Get("info", 1) == 1;
         int textSize = side.Get("overlaySize", 32);
         bool top = side.Get("overlayTop", 0) == 1;
@@ -450,7 +642,7 @@ public partial class Main : Node2D
         foreach (int pad in Input.GetConnectedJoypads())
             listKeys |= Input.IsJoyButtonPressed(pad, JoyButton.DpadUp) || Input.IsJoyButtonPressed(pad, JoyButton.DpadDown)
                 || Input.IsJoyButtonPressed(pad, JoyButton.DpadLeft) || Input.IsJoyButtonPressed(pad, JoyButton.DpadRight);
-        if (marks.Visible && listKeys) pan = Vector2.Zero;
+        if (marks.Visible && (listKeys || marks.InOptions)) pan = Vector2.Zero;
 
         // L4 (or M) held: left stick up/down drives the lens instead of panning
         bool l4 = false, shift = Input.IsKeyPressed(Key.Shift);
@@ -466,7 +658,7 @@ public partial class Main : Node2D
         {
             float drive = leftY != 0 ? leftY : pan.Y; // stick, else arrow keys
             float push = Math.Min(Math.Abs(drive), 1);
-            if (push > 0 && !quit.Visible && cam.Commands.IsEmpty && !cam.Driving)
+            if (push > 0 && !dialog.Visible && cam.Commands.IsEmpty && !cam.Driving)
             {
                 uint step = (uint)(5 + 395 * push * push * push); // fine near centre, fast at full tilt
                 cam.Driving = true;
@@ -475,7 +667,7 @@ public partial class Main : Node2D
             pan = Vector2.Zero;
         }
         sinceSend += delta;
-        if (havePoint && !quit.Visible && !side.Visible && !stacking)
+        if (havePoint && !dialog.Visible && !side.Visible && !stacking)
         {
             Vector2 Turn(Vector2 m) => rot switch { 90 => new(-m.Y, m.X), -90 => new(m.Y, -m.X), _ => m };
             float speed = (float)(Area().X * 0.6 * delta);
@@ -517,7 +709,12 @@ public partial class Main : Node2D
             : headerCenter.X > 0 ? headerCenter : ClampView(look);
         var offset = (point - middle) / area;
         box.Visible = Math.Abs(offset.X) <= 0.5f && Math.Abs(offset.Y) <= 0.5f;
+        // While panning, camera frames lag behind: place the box by where the view
+        // is heading, so that it does not wobble around the centre
+        if (panned && zoom > 0) offset = (point - ClampView(look)) / area;
         box.Position = offset * crop.Size;
+        Rect2? frame = box.Visible ? box.GetGlobalTransform() * new Rect2(-30, -24, 60, 48) : null;
+        if (marks.Visible) marks.Avoid(frame);
         marks.Range = cam.FocusRange;
         marks.LensAt = cam.LensPosition;
         marks.Place(p =>
