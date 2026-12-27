@@ -4,12 +4,12 @@ using System;
 public partial class Menu : PanelContainer
 {
 	static readonly (string name, ushort code)[] Rows =
-		{ ("ISO", 0x500F), ("Aperture", 0x5007), ("Shutter", 0xD100), ("Exposure comp.", 0x5010), ("White balance", 0x5005), ("AF mode", 0xD061) };
+		{ ("ISO", 0x500F), ("Aperture", 0x5007), ("Shutter", 0xD100), ("Exposure comp.", 0x5010), ("White balance", 0x5005), ("AF mode", 0xD061), ("AF area", Camera.AfArea) };
 	Camera cam;
 	public Camera Cam { set => cam = value; }
 	[Export] public StyleBox Normal, Selected; // row backgrounds
-	readonly PanelContainer[] lines = new PanelContainer[7];
-	readonly Label[] values = new Label[6];
+	readonly PanelContainer[] lines = new PanelContainer[8];
+	readonly Label[] values = new Label[7];
 	Label modeTitle;
 	CheckButton reset;
 	readonly ConfigFile config = new();
@@ -21,13 +21,13 @@ public partial class Menu : PanelContainer
 
 	public override void _Ready()
 	{
-		string[] ids = { "Iso", "Aperture", "Shutter", "Ev", "WhiteBalance", "AfMode" };
+		string[] ids = { "Iso", "Aperture", "Shutter", "Ev", "WhiteBalance", "AfMode", "AfArea" };
 		for (int i = 0; i < ids.Length; i++)
 		{
 			lines[i] = GetNode<PanelContainer>($"%{ids[i]}Row");
 			values[i] = GetNode<Label>($"%{ids[i]}Value");
 		}
-		lines[6] = GetNode<PanelContainer>("%ResetRow");
+		lines[7] = GetNode<PanelContainer>("%ResetRow");
 		modeTitle = GetNode<Label>("%ModeTitle");
 		reset = GetNode<CheckButton>("%Reset");
 		config.Load("user://settings.cfg");
@@ -101,6 +101,11 @@ public partial class Menu : PanelContainer
 		return code switch
 		{
 			0xD061 or 0xD161 => v switch { 0 => "AF-S", 1 => "AF-C", 2 => code == 0xD061 ? "AF-F" : "AF-A", 3 or 4 => "MF", _ => $"{v}" },
+			Camera.AfArea => v switch
+			{
+				0x0002 => "Dynamic", 0x8010 => "Single point", 0x8011 => "Auto area", 0x8017 => "Pinpoint",
+				0x8018 => "Wide (S)", 0x8019 => "Wide (L)", _ => $"0x{v:X4}"
+			},
 			0x500F => Value(0xD054) == 1 ? $"Auto ({Value(0xD0B5)})" : $"{v}",
 			0x5007 => $"f/{v / 100.0}" + (mode is 2 or 4 ? " (auto)" : ""),
 			0x5010 => $"{(short)v / 1000.0:+0.0;-0.0;0} EV",

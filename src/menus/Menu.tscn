@@ -159,6 +159,23 @@ unique_name_in_owner = true
 layout_mode = 2
 text = "..."
 
+[node name="AfAreaRow" type="PanelContainer" parent="List"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Pair" type="HBoxContainer" parent="List/AfAreaRow"]
+layout_mode = 2
+
+[node name="Name" type="Label" parent="List/AfAreaRow/Pair"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "AF area"
+
+[node name="AfAreaValue" type="Label" parent="List/AfAreaRow/Pair"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "..."
+
 [node name="ResetRow" type="PanelContainer" parent="List"]
 unique_name_in_owner = true
 layout_mode = 2

@@ -506,7 +506,8 @@ public partial class Main : Node2D
         var text = cam.Status != "" ? (now - statusAt < 5000 ? cam.Status : "No camera connected")
             : stacking || (messageCount > 0 && now - messageAt < 5000) ? cam.Message : "";
         hud.Text = text;
-        hud.Visible = text != "";
+        // the progress screen says it all; only a lost camera is still worth a line
+        hud.Visible = text != "" && !(testing && stacking && cam.Status == "");
         hud.Size = Vector2.Zero; // shrink to the text
         hud.Position = new Vector2((GetViewportRect().Size.X - hud.Size.X) / 2, marks.Visible || testing ? GetViewportRect().Size.Y - 170 : 80);
         if (Input.IsKeyPressed(Key.F9) && !dumpHeld) cam.Commands.Enqueue(("dump", []));
@@ -520,6 +521,7 @@ public partial class Main : Node2D
         if (marks != null && lastFocusMode >= 0 && lastFocusMode != side.Get("focusMode", 0)) marks.Marks.Clear();
         lastFocusMode = side.Get("focusMode", 0);
         cam.FromLast = side.Get("zoomFrom", 0) == 1;
+        cam.FastMeasure = side.Get("measureMode", 1) == 0;
         histogram.Visible = side.Get("histogram", 0) == 1;
         bool stripes = side.Get("zebraOn", 0) == 1;
         zebra.SetShaderParameter("high", stripes ? side.Get("zebraHi", 95) / 100f : 2f);
@@ -585,6 +587,7 @@ public partial class Main : Node2D
     public override void _Process(double delta)
     {
         CheckView();
+        cam.WantPinpoint = testing || (!ManualFocus && (marks.Visible || stacking || side.InAutomation));
         if (gallery.Visible)
         {
             var stick = Vector2.Zero;
@@ -629,11 +632,11 @@ public partial class Main : Node2D
         // one overlay padding between the screen edge and the bar, another up to the histogram
         int gap = side.Get("overlayPad", side.Get("overlaySize", 32) / 2);
         // it is drawn over the test results, so it is put away while they show
-        histogram.Visible = side.Get("histogram", 0) == 1 && resultsPage is not { Visible: true };
+        histogram.Visible = side.Get("histogram", 0) == 1 && !testing && resultsPage is not { Visible: true };
         histogram.Position = new Vector2(corner % 2 == 0 ? free.X : 12,
             !shared ? (corner < 2 ? free.Y : 60)
             : corner < 2 ? GetViewportRect().Size.Y - info.Block - 2 * gap - 100 : info.Block + 2 * gap);
-        info.Visible = !menu.Visible && side.Get("info", 1) == 1;
+        info.Visible = !testing && !menu.Visible && side.Get("info", 1) == 1;
         int textSize = side.Get("overlaySize", 32);
         bool top = side.Get("overlayTop", 0) == 1;
         info.Update(cam, zoom, rot, forced == null, textSize, top, side.Get("overlayPad", textSize / 2), cam.AeLocked);
@@ -728,10 +731,12 @@ public partial class Main : Node2D
         if (marks.Visible) marks.Avoid(frame);
         marks.Range = cam.FocusRange;
         marks.LensAt = cam.LensPosition;
-        marks.Place(p =>
+        Vector2? Project(Vector2 p)
         {
             var o = (p - middle) / area;
-            return Math.Abs(o.X) <= 0.5f && Math.Abs(o.Y) <= 0.5f ? view.ToGlobal(o * crop.Size) : (Vector2?)null;
-        });
+            return Math.Abs(o.X) <= 0.5f && Math.Abs(o.Y) <= 0.5f ? view.ToGlobal(o * crop.Size) : null;
+        }
+        marks.Place(Project);
+        if (testing) PlaceSpots(Project);
     }
 }

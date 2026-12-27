@@ -122,12 +122,14 @@ public partial class Camera
             zoomWanted = -1; ZoomOk = true;
             Goal = -1; FocusRange = 0; LensPosition = -1;
             pending.Clear(); inFlight.Clear(); refused.Clear(); lastMode = 0; watch = default;
+            pinned = false; // apply again; userFocus survives a lost connection
             if (Stacking) EndPlay("connection lost", true);
             DropJobs(); // never resume a deletion on what may be another card
             bool browsing = false; // live view is stopped meanwhile
             while (running)
             {
-                while (Commands.TryDequeue(out var c)) Execute(c.name, c.args);
+                while (Commands.TryDequeue(out var c)) { SyncFocusArea(); Execute(c.name, c.args); }
+                SyncFocusArea();
                 if (Driving)
                 {
                     var rc = io.Transact(0x90C8, []).code; // ask once, don't wait
@@ -170,6 +172,7 @@ public partial class Camera
         finally
         {
             try { if (AeLocked) Unlock(); } catch { AeLocked = false; }
+            try { RestoreFocusArea(); } catch { }
             try { io.Transact(0x9202, []); io.Transact(0x1003, []); } catch { }
         }
     }
@@ -177,7 +180,12 @@ public partial class Camera
     void Execute(string name, uint[] a)
     {
         if (name == "point") io.Transact(0x9205, a);
-        else if (name == "af") { LensPosition = -1; Goal = -1; heading = 0; io.Transact(0x90C1, []); Ready(); }
+        else if (name == "af")
+        {
+            try { if (WantPinpoint) UsePinpoint(); }
+            catch (InvalidDataException e) { Message = $"pinpoint focus: {e.Message}"; return; }
+            LensPosition = -1; Goal = -1; heading = 0; io.Transact(0x90C1, []); Ready();
+        }
         else if (name == "shoot") { io.Transact(0x9207, [0xFFFFFFFF, 0]); Ready(); }
         else if (name == "zoom") // a[0] = level, 0 = whole frame
         {
@@ -599,7 +607,7 @@ public partial class Camera
     void Refresh()
     {
         // ISO, aperture, shutter, white balance, auto ISO, exposure mode
-        foreach (ushort prop in new ushort[] { 0x500F, 0x5007, 0xD100, 0x5005, 0xD054, 0x500E, 0xD061, 0xD161, 0x5010, 0xD1B1, 0xD0B5 })
+        foreach (ushort prop in new ushort[] { 0x500F, 0x5007, 0xD100, 0x5005, 0xD054, 0x500E, 0xD061, 0xD161, 0x5010, 0xD1B1, 0xD0B5, AfArea })
             if (ReadProp(prop) is { } p) Props[prop] = p;
         CheckAperture();
         LoadCalibration();

@@ -16,7 +16,7 @@ public partial class FocusMarks : Control
     public int Range, LensAt = -1;             // for the manual bar
     PanelContainer list, options, sub;
     VBoxContainer listRows, optionRows, subRows;
-    enum Submenu { None, Sort, Zoom }
+    enum Submenu { None, Sort, Zoom, Measure }
     Submenu open;
     int choice; // row in the submenu
     Vector2?[] screen = [];
@@ -109,10 +109,12 @@ public partial class FocusMarks : Control
         sub.Visible = InOptions && open != Submenu.None;
         if (sub.Visible)
         {
-            sub.GetNode<Label>("Column/Title").Text = open == Submenu.Sort ? SortName : ZoomName;
+            sub.GetNode<Label>("Column/Title").Text = open switch
+                { Submenu.Sort => SortName, Submenu.Zoom => ZoomName, _ => MeasureName };
             string[] choices = open == Submenu.Sort
                 ? new[] { "Back to front", "Front to back" }
-                : new[] { "From near limit", "From last point" };
+                : open == Submenu.Zoom ? new[] { "From near limit", "From last point" }
+                : new[] { "Fast", "Accurate" };
             for (int i = 0; i < choices.Length; i++)
             {
                 int row = i;
@@ -125,12 +127,13 @@ public partial class FocusMarks : Control
         sub.ResetSize();
     }
 
-    const string SortName = "Sort positions", ZoomName = "Zoom to next point", ClearAll = "Clear all positions";
-    // zooming is only a choice in manual focus mode
-    string[] OptionNames => Manual ? new[] { SortName, ZoomName, ClearAll } : new[] { SortName, ClearAll };
+    const string SortName = "Sort positions", ZoomName = "Zoom to next point", ClearAll = "Clear all positions", MeasureName = "Measuring";
+    // zooming is only a choice in manual focus mode, measuring only in AF
+    string[] OptionNames => Manual ? new[] { SortName, ZoomName, ClearAll } : new[] { SortName, MeasureName, ClearAll };
 
     // the saved choice of a submenu
-    int Saved(Submenu menu) => Side.Get(menu == Submenu.Sort ? "positionsSort" : "zoomFrom", 0);
+    int Saved(Submenu menu) => menu == Submenu.Measure ? Side.Get("measureMode", 1)
+        : Side.Get(menu == Submenu.Sort ? "positionsSort" : "zoomFrom", 0);
 
     void Click(int row) { option = row; open = Submenu.None; Activate(); }
 
@@ -166,10 +169,15 @@ public partial class FocusMarks : Control
             Side.Store("zoomFrom", choice);
             open = Submenu.None;
         }
+        else if (open == Submenu.Measure)
+        {
+            Side.Store("measureMode", choice);
+            open = Submenu.None;
+        }
         else if (OptionNames[option] == ClearAll) { if (Marks.Count > 0) ClearAsked?.Invoke(); }
         else
         {
-            open = OptionNames[option] == SortName ? Submenu.Sort : Submenu.Zoom;
+            open = OptionNames[option] switch { SortName => Submenu.Sort, ZoomName => Submenu.Zoom, _ => Submenu.Measure };
             choice = Saved(open);
         }
         Refresh();

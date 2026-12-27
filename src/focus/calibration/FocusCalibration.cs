@@ -16,12 +16,20 @@ public partial class Camera
     public static string LensFile(string model, string lens) => $"{Folder(model)}/lens/{Safe(lens)}.cfg";
     public static string DefaultFile(string model) => $"{Folder(model)}/default.cfg";
 
-    public void SaveCalibration(string file, int pause, int backlash)
+    // the slow speed keeps the section older files have
+    static string Section(int step) => step == MeasureStep ? "focus" : $"focus_{step}";
+
+    // one section per speed that had a passing pause
+    public void SaveCalibration(string file, TestResults results)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(file));
         var config = new ConfigFile();
-        config.SetValue("focus", "pause_ms", pause); // -1 = no pause
-        config.SetValue("focus", "backlash", backlash);
+        foreach (var speed in results.Speeds)
+        {
+            if (speed.Pause is not int pause) continue;
+            config.SetValue(Section(speed.Step), "pause_ms", pause); // -1 = no pause
+            config.SetValue(Section(speed.Step), "backlash", speed.Backlash);
+        }
         var error = config.Save(file);
         if (error != Error.Ok) throw new IOException($"could not save: {error}");
         Commands.Enqueue(("reload_calibration", []));

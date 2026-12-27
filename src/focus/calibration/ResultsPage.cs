@@ -9,7 +9,9 @@ public partial class ResultsPage : Control
     public Action Save, Close;
     Button save, manual, close;
     Label note;
+    Label summary; // per speed
     GridContainer grid;
+    ScrollContainer scroll;
     static readonly FontVariation Bold = new() { VariationEmbolden = 0.8f };
 
     public static Color ColorOf(Grade grade) => new(grade switch
@@ -45,10 +47,13 @@ public partial class ResultsPage : Control
         note = Text("", 18, HorizontalAlignment.Center);
         note.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         column.AddChild(note);
-        var scroll = new ScrollContainer { SizeFlagsVertical = SizeFlags.ExpandFill };
+        scroll = new ScrollContainer { SizeFlagsVertical = SizeFlags.ExpandFill };
         column.AddChild(scroll);
-        grid = Table();
-        scroll.AddChild(grid);
+        var content = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        content.AddThemeConstantOverride("separation", 16);
+        scroll.AddChild(content);
+        content.AddChild(summary = Text("", 18, HorizontalAlignment.Center));
+        content.AddChild(grid = Table());
 
         var buttons = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         buttons.AddThemeConstantOverride("separation", 24);
@@ -76,37 +81,40 @@ public partial class ResultsPage : Control
         return label;
     }
 
-    public static GridContainer Table()
+    // compact: every row has to fit on the screen at once
+    public static GridContainer Table(bool compact = false)
     {
         var table = new GridContainer { Columns = 1 + Camera.Pauses.Length, SizeFlagsHorizontal = SizeFlags.ShrinkCenter | SizeFlags.Expand };
         table.AddThemeConstantOverride("h_separation", 14);
-        table.AddThemeConstantOverride("v_separation", 14);
+        table.AddThemeConstantOverride("v_separation", compact ? 1 : 8);
         return table;
     }
 
     // running: text for a cell that is being tested right now, else null
     public static void FillTable(GridContainer table, IReadOnlyList<TestRow> rows, Func<int, int, string> running = null)
     {
+        int gap = table.GetThemeConstant("v_separation");
+        int size = gap <= 1 ? 14 : 18; // compact or not
         foreach (var child in table.GetChildren()) { table.RemoveChild(child); child.QueueFree(); }
-        table.AddChild(Text("Test / pause (ms)", 18, HorizontalAlignment.Left, true));
+        table.AddChild(Text("Test / pause (ms)", size, HorizontalAlignment.Left, true));
         foreach (int pause in Camera.Pauses)
-            table.AddChild(Text(pause < 0 ? "none" : $"{pause}", 18, HorizontalAlignment.Center, true));
+            table.AddChild(Text(pause < 0 ? "none" : $"{pause}", size, HorizontalAlignment.Center, true));
         for (int r = 0; r < rows.Count; r++)
         {
             var row = rows[r];
-            if (row.Name == Camera.FocusRow) // set apart: its columns are focus points, not pauses
-                for (int i = 0; i < table.Columns; i++) table.AddChild(new Control { CustomMinimumSize = new Vector2(0, 16) });
-            table.AddChild(Text(row.Name, 18, HorizontalAlignment.Left));
+            if (row.Gap) // the focus test is set apart: its columns are focus points, not pauses
+                for (int i = 0; i < table.Columns; i++) table.AddChild(new Control { CustomMinimumSize = new Vector2(0, 15 - gap) });
+            table.AddChild(Text(row.Name, size, HorizontalAlignment.Left));
             for (int i = 0; i < Camera.Pauses.Length; i++)
             {
                 var cell = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center, CustomMinimumSize = new Vector2(50, 0) };
                 var grade = row.Grades[i];
                 if (running?.Invoke(r, i) is { } count)
-                    cell.AddChild(Text(count, 18, HorizontalAlignment.Center));
+                    cell.AddChild(Text(count, size, HorizontalAlignment.Center));
                 else
                 {
                     if (grade is Grade.Pass or Grade.Warn or Grade.Fail && row.Spreads[i] >= 0)
-                        cell.AddChild(Text($"{row.Spreads[i]}", 18, HorizontalAlignment.Center));
+                        cell.AddChild(Text($"{row.Spreads[i]}", size, HorizontalAlignment.Center));
                     if (grade != Grade.Blank) cell.AddChild(new Mark { Grade = grade, CustomMinimumSize = new Vector2(18, 20) });
                 }
                 table.AddChild(cell);
@@ -114,15 +122,24 @@ public partial class ResultsPage : Control
         }
     }
 
+    // stick, D-pad or arrows: the tables do not all fit on the screen
+    public override void _Process(double delta)
+    {
+        if (Visible) scroll.ScrollVertical += (int)Math.Round(Input.GetAxis("ui_up", "ui_down") * 900 * delta);
+    }
+
     public void Fill(TestResults results, Bindings binds)
     {
-        FillTable(grid, results.Rows);
-        var pauseText = results.Pause switch { null => "none passed", -1 => "no pause", int ms => $"{ms} ms" };
-        note.Text = $"{results.Model}, {results.Lens}.  Shortest pause: {pauseText}.  Backlash: {results.Backlash} steps.  Numbers are moves of 40 steps: worst error for walks, spread for the rest."
-            + (results.FocusPause is int used ? $"\nFocus test: points 1-5 in the first five columns, run with {(used < 0 ? "no pause" : $"{used} ms")}." : "")
+        static string PauseText(int? p) => p switch { null => "none passed", -1 => "no pause", int ms => $"{ms} ms" };
+        summary.Text = string.Join("\n", results.Speeds.Select(speed =>
+            $"Speed {speed.Step}.  Shortest pause: {PauseText(speed.Pause)}.  Backlash: {speed.Backlash} steps."
+            + (speed.FocusPause is int used ? $"  Focus test: {PauseText(used)}." : "")));
+        FillTable(grid, Camera.TableRows(results));
+        scroll.ScrollVertical = 0;
+        note.Text = $"{results.Model}, {results.Lens}.  Numbers are moves at that speed: worst error for walks, spread for the rest.  Focus test columns are points 1-5."
             + (results.Stopped == "" ? "" : $"\nStopped early: {results.Stopped}") + $"\nLog: {results.Log}";
         // only a finished test with a passing pause is worth keeping
-        save.Disabled = results.Pause == null || results.Stopped != "";
+        save.Disabled = results.Speeds.All(s => s.Pause == null) || results.Stopped != "";
         DialogButtons.SetIcon(save, binds.Pad["shoot"]);
         DialogButtons.SetIcon(manual, binds.Pad["auto"]);
         DialogButtons.SetIcon(close, binds.Pad["center"]);

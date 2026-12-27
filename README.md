@@ -32,6 +32,8 @@ This is here mostly to help with creation of focus stacks. When using this featu
 
 This feature comes in two modes: autofocus and manual. Select the desired mode, and then click 'set positions'. 
 
+In autofocus mode, focus automation always uses pinpoint AF in AF-S (single point if the camera offers no pinpoint) and puts your settings back afterwards. L2 in the shooting view also has an **AF area** selector.
+
 When using autofocus mode, you set points in the viewframe that you want to keep in focus. When in 'set positions' mode, L2 will open a menu that allows you to order selected positions according to focal distance:
 
 * **back-to-front** — orders selected points from furthest back to closest to the camera
@@ -41,10 +43,10 @@ Since lens/camera does not expose info about focus distance, ordering tries to m
 This is not the most accurate process, as sending movement commands too quickly can result in some movement steps not being counted. Because of this, 
 ordering has two modes:
 
-* **Fast** — faster but less accurate
+* **Fast** — faster but less accurate: no pause between movement commands (pick it under L2 → Measuring)
 * **Accurate** — waits between sending movement commands, according to calibration results
 
-You can calibrate movement speed by running _Focus reliability test_. Focus reliability test comes in two variants: short (runs each test 5 times), full (runs each test 10 times), and fullest (runs each test 10 times, if certain test gets a failure at certain duration, it doesn't skip shorter durations). Results of focus reliability test determine how fast accurate measuring (and automated focus pulling) can work.
+You can calibrate movement speed by running _Focus reliability test_. The timing tests run at 480, 240, 120 and 40 steps per move, fastest first, and each speed gets its own calibration. If the lens range is too short for 480, the fastest speed it allows (above 240) is used instead. The focus test runs once, at 40. In the short test, a pause that passed at a faster speed is only checked once at slower ones. Focus reliability test comes in two variants: short (runs each test 5 times), full (runs each test 10 times), and fullest (runs each test 10 times, if certain test gets a failure at certain duration, it doesn't skip shorter durations). Results of focus reliability test determine how fast accurate measuring (and automated focus pulling) can work.
 
 ### Zebras and clipping
 

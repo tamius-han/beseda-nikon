@@ -108,6 +108,7 @@ public partial class Camera
     // Order matters: point, zoom, let the picture settle, and only then focus
     void FocusOn(uint x, uint y, uint area)
     {
+        UsePinpoint();
         zoomWanted = -1;
         io.Transact(0x9205, [x, y]); // the zoomed view is centred on the point
         ushort rc = 0x2019;
@@ -146,7 +147,7 @@ public partial class Camera
                 Message = $"measuring distance ... {i + 1}/{result.Length}   (B stops)";
                 Step();
                 FocusOn(a[i * 3], a[i * 3 + 1], a[i * 3 + 2]);
-                result[i] = Distance();
+                result[i] = MeasureDistance();
             }
             Distances = result;
             Message = "positions ordered";
@@ -181,6 +182,18 @@ public partial class Camera
         LensPosition = -1;
         try { FocusOn(a[0], a[1], a[2]); }
         catch (InvalidDataException e) { Message = e.Message; }
+    }
+
+    public volatile bool FastMeasure; // no pause between moves while ordering positions
+
+    // Distance() for ordering: fast, or with the calibrated pause
+    int MeasureDistance()
+    {
+        if (!FastMeasure) return Distance();
+        int calibrated = pauseAfterMove;
+        pauseAfterMove = -1;
+        try { return Distance(); }
+        finally { pauseAfterMove = calibrated; }
     }
 
     // steps from the current focus to the near limit: larger means farther away
@@ -224,7 +237,7 @@ public partial class Camera
                 {
                     Message = $"measuring distance ... {i + 1}/{count}   (B stops)";
                     FocusOn(spots[i].x, spots[i].y, spots[i].area);
-                    distance[i] = Distance();
+                    distance[i] = MeasureDistance();
                 }
                 var sorted = Enumerable.Range(0, count).OrderBy(i => order == 0 ? -distance[i] : distance[i]);
                 spots = sorted.Select(i => spots[i]).ToArray();

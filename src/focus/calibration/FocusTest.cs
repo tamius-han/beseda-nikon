@@ -14,6 +14,37 @@ public partial class Main
     int testReps;
     bool testFullest;
     Control testScreen;
+    SpotMarks spotMarks;
+
+    // numbered flags on the focus points placed so far
+    partial class SpotMarks : Control
+    {
+        public Vector2?[] At = [];
+
+        public override void _Draw()
+        {
+            var yellow = new Color(1, 0.8f, 0);
+            for (int i = 0; i < At.Length; i++)
+            {
+                if (At[i] is not { } at) continue;
+                DrawCircle(at, 6, Colors.Black);
+                DrawCircle(at, 4, yellow);
+                DrawLine(at, at + new Vector2(0, -40), Colors.Black, 5);
+                DrawLine(at, at + new Vector2(0, -40), yellow, 2);
+                DrawRect(new Rect2(at + new Vector2(0, -66), new Vector2(40, 28)), yellow);
+                DrawString(ThemeDB.FallbackFont, at + new Vector2(12, -44), $"{i + 1}", fontSize: 22, modulate: Colors.Black);
+            }
+        }
+    }
+
+    void PlaceSpots(System.Func<Vector2, Vector2?> project)
+    {
+        if (spotMarks == null) return;
+        var at = new Vector2?[spots.Count / 3];
+        for (int i = 0; i < at.Length; i++) at[i] = project(new Vector2(spots[3 * i], spots[3 * i + 1]));
+        spotMarks.At = at;
+        spotMarks.QueueRedraw();
+    }
 
     // first the user picks the spots to autofocus on, then the test runs by itself
     void StartFocusTest(int reps, bool fullest)
@@ -25,6 +56,7 @@ public partial class Main
             testScreen = GD.Load<PackedScene>("res://src/focus/calibration/FocusTest.tscn").Instantiate<Control>();
             GetNode("UI").AddChild(testScreen);
             GetNode("UI").MoveChild(testScreen, 1); // below the dialogs
+            testScreen.AddChild(spotMarks = new SpotMarks { MouseFilter = Control.MouseFilterEnum.Ignore });
         }
         (testing, testReps, testFullest) = (true, reps, fullest);
         spots.Clear();
@@ -42,7 +74,7 @@ public partial class Main
     }
 
     void AskForSpot() => testScreen.GetNode<Label>("%Request").Text =
-        $"Autofocus on focus point {spots.Count / 3 + 1} of {FocusPoints}";
+        $"Autofocus on focus point {spots.Count / 3 + 1} of {FocusPoints}   ({spots.Count / 3} placed)";
 
     void FocusTestInput(string a)
     {
@@ -67,11 +99,12 @@ public partial class Main
         Run("reliability", [(uint)testReps, testFullest ? 1u : 0u, .. spots]);
         if (progressPanel == null)
         {
-            progressPanel = new ProgressPanel { Source = () => cam.Progress };
+            progressPanel = new ProgressPanel { Source = () => cam.Progress, Close = () => cam.CancelStack = true };
             GetNode("UI").AddChild(progressPanel);
             GetNode("UI").MoveChild(progressPanel, dialog.GetIndex());
         }
         progressPanel.Show();
+        progressPanel.ShowCloseIcon(binds.Pad["center"]);
     }
 
     void EndFocusTest()
@@ -100,17 +133,17 @@ public partial class Main
 
     void SaveTestResults(TestResults results)
     {
-        if (results.Pause is not int pause || dialog.Visible) return;
+        if (dialog.Visible) return;
         try
         {
-            cam.SaveCalibration(Camera.LensFile(results.Model, results.Lens), pause, results.Backlash);
+            cam.SaveCalibration(Camera.LensFile(results.Model, results.Lens), results);
             resultsPage.Close();
             cam.Message = "calibration saved";
             var fallback = Camera.DefaultFile(results.Model);
             if (!File.Exists(fallback))
                 dialog.Open($"Use these results as the default for {results.Model}?", () =>
                 {
-                    try { cam.SaveCalibration(fallback, pause, results.Backlash); }
+                    try { cam.SaveCalibration(fallback, results); }
                     catch (System.Exception e) when (e is IOException or System.UnauthorizedAccessException) { cam.Message = e.Message; }
                 });
         }

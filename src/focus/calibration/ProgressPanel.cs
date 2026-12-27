@@ -5,6 +5,8 @@ using System;
 public partial class ProgressPanel : CenterContainer
 {
     public Func<TestProgress> Source;
+    public Action Close; // cancels the test
+    Button close;
     Label name, percent, times;
     Bar bar;
     GridContainer table;
@@ -38,11 +40,11 @@ public partial class ProgressPanel : CenterContainer
         var panel = new PanelContainer();
         var box = new StyleBoxFlat { BgColor = new Color(0.1f, 0.1f, 0.1f, 0.92f) };
         box.SetCornerRadiusAll(10);
-        box.SetContentMarginAll(24);
+        box.SetContentMarginAll(12);
         panel.AddThemeStyleboxOverride("panel", box);
         AddChild(panel);
         var column = new VBoxContainer { CustomMinimumSize = new Vector2(640, 0) };
-        column.AddThemeConstantOverride("separation", 8);
+        column.AddThemeConstantOverride("separation", 4);
         panel.AddChild(column);
         Label Line(int size = 20, string text = "")
         {
@@ -51,7 +53,23 @@ public partial class ProgressPanel : CenterContainer
             column.AddChild(label);
             return label;
         }
-        Line(30, "Focus reliability test");
+        var title = Line(22, "Focus reliability test");
+        // in the title's line, so that the window gets no taller
+        close = new Button { Text = "Close", FocusMode = FocusModeEnum.None, MouseDefaultCursorShape = CursorShape.PointingHand };
+        var flat = new StyleBoxEmpty();
+        flat.SetContentMarginAll(4);
+        foreach (var state in new[] { "normal", "hover", "pressed" }) close.AddThemeStyleboxOverride(state, flat);
+        var grey = new Color(0.6f, 0.6f, 0.6f);
+        close.AddThemeColorOverride("font_color", grey);
+        close.AddThemeColorOverride("font_hover_color", Colors.White);
+        close.AddThemeColorOverride("font_pressed_color", grey);
+        close.AddThemeFontSizeOverride("font_size", 14);
+        close.AddThemeConstantOverride("icon_max_width", 20);
+        close.AddThemeConstantOverride("h_separation", 6);
+        close.Pressed += () => Close?.Invoke();
+        title.AddChild(close);
+        close.SetAnchorsAndOffsetsPreset(LayoutPreset.TopRight, LayoutPresetMode.Minsize);
+        close.GrowHorizontal = GrowDirection.Begin; // the icon widens it to the left
         name = Line();
         column.AddChild(bar = new Bar { CustomMinimumSize = new Vector2(0, 26) });
         // on top of the bar, outlined so that it reads on every colour
@@ -62,10 +80,13 @@ public partial class ProgressPanel : CenterContainer
         percent.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         bar.AddChild(percent);
         times = Line();
-        column.AddChild(table = ResultsPage.Table());
+        column.AddChild(table = ResultsPage.Table(true));
         ResultsPage.FillTable(table, EmptyRows());
         Hide();
     }
+
+    // the pad button that does the same
+    public void ShowCloseIcon(int code) => DialogButtons.SetIcon(close, code);
 
     // 7s, 5m 07s, 1h 05m 07s
     static string Time(long ms, bool seconds)
@@ -79,7 +100,7 @@ public partial class ProgressPanel : CenterContainer
     }
 
     // before the first run: the names, nothing tested yet
-    static TestRow[] EmptyRows() => Array.ConvertAll(Camera.TestNames, n => new TestRow { Name = n });
+    static TestRow[] EmptyRows() => Camera.TableRows(null);
 
     public override void _Process(double delta)
     {
