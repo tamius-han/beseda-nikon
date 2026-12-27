@@ -1,5 +1,6 @@
 using Godot;
 using System;
+using System.Linq;
 
 public partial class Menu : PanelContainer
 {
@@ -16,6 +17,7 @@ public partial class Menu : PanelContainer
 	int row;
 	Vector2 held;
 	double wait;
+	ValuePicker picker;
 
 	public bool ResetAfterShot => reset.ButtonPressed;
 
@@ -37,10 +39,73 @@ public partial class Menu : PanelContainer
 			config.SetValue("ui", "reset_zoom", on);
 			config.Save("user://settings.cfg");
 		};
+		picker = ValuePicker.Create(this, GetThemeStylebox("panel"), Normal, Selected);
+		for (int i = 0; i < lines.Length; i++)
+		{
+			int index = i;
+			// moving the mouse over a row, or clicking it, opens its values
+			lines[i].GuiInput += e =>
+			{
+				if (e is InputEventMouseMotion && (row != index || !picker.IsOpen)
+					|| e is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left })
+					OpenValues(index);
+			};
+		}
+		// the switch covers the last row, so it needs its own
+		reset.GuiInput += e => { if (e is InputEventMouseMotion) OpenValues(Rows.Length); };
 		Hide(); // left visible in the scene so it can be edited
 	}
 
-	public void Toggle() => cam.MenuOpen = Visible = !Visible;
+	public void Toggle()
+	{
+		picker.Close();
+		cam.MenuOpen = Visible = !Visible;
+	}
+
+	// A: open the values, or take the highlighted one
+	public void Accept()
+	{
+		if (picker.IsOpen) picker.Confirm();
+		else if (row == Rows.Length) reset.ButtonPressed = !reset.ButtonPressed;
+		else OpenValues(row);
+	}
+
+	// B: true if it only closed the values
+	public bool Back()
+	{
+		if (!picker.IsOpen) return false;
+		picker.Close();
+		return true;
+	}
+
+	void OpenValues(int index)
+	{
+		row = index;
+		if (ValuesOf(index) is { } choices) picker.Open(Rows[index].name, choices);
+		else picker.Close();
+	}
+
+	// null when the row has nothing to choose from right now
+	Choices ValuesOf(int index)
+	{
+		if (index >= Rows.Length) return null;
+		var code = Code(index);
+		if (!cam.Editable(code) || !cam.Props.TryGetValue(code, out var p) || p.Values.Length == 0) return null;
+		var names = Array.ConvertAll(p.Values, v => Name(code, v));
+		int current = Array.IndexOf(p.Values, p.Current);
+		if (code != 0x500F) return new(names, current, i => cam.Set(code, p.Values[i]));
+		// ISO has an auto entry on top
+		bool auto = Value(0xD054) == 1;
+		return new(names.Prepend("Auto").ToArray(), auto ? 0 : current + 1, i =>
+		{
+			if (i == 0) cam.Set(0xD054, 1);
+			else
+			{
+				if (auto) cam.Set(0xD054, 0);
+				cam.Set(code, p.Values[i - 1]);
+			}
+		});
+	}
 
 	uint Value(ushort code) => cam.Props.TryGetValue(code, out var p) ? p.Current : 0;
 
@@ -54,10 +119,19 @@ public partial class Menu : PanelContainer
 		{
 			// the further the stick is pushed, the shorter the repeat interval
 			wait = dir != held ? 0.35 : Mathf.Lerp(0.4f, 0.06f, Math.Min(v.Length(), 1f));
-			row = Mathf.PosMod(row + (int)dir.Y, lines.Length);
+			// up/down goes along the open values, else along the rows;
+			// left/right changes the value either way
+			if (picker.IsOpen) { if (dir.Y != 0) picker.Move((int)dir.Y); }
+			else row = Mathf.PosMod(row + (int)dir.Y, lines.Length);
 			if (dir.X != 0) Change((int)dir.X);
 		}
 		held = dir;
+		if (picker.IsOpen)
+		{
+			if (ValuesOf(row) is { } choices) picker.Sync(choices);
+			else picker.Close();
+			picker.Beside(GetGlobalRect(), lines[row].GlobalPosition.Y);
+		}
 		for (int i = 0; i < lines.Length; i++)
 			lines[i].AddThemeStyleboxOverride("panel", i == row ? Selected : Normal);
 		for (int i = 0; i < Rows.Length; i++) values[i].Text = $"<  {Show(Code(i))}  >";
@@ -98,26 +172,31 @@ public partial class Menu : PanelContainer
 	{
 		if (!cam.Props.TryGetValue(code, out var p)) return "...";
 		uint v = p.Current, mode = Value(0x500E);
-		return code switch
-		{
-			0xD061 or 0xD161 => v switch { 0 => "AF-S", 1 => "AF-C", 2 => code == 0xD061 ? "AF-F" : "AF-A", 3 or 4 => "MF", _ => $"{v}" },
-			Camera.AfArea => v switch
-			{
-				0x0002 => "Dynamic", 0x8010 => "Single point", 0x8011 => "Auto area", 0x8017 => "Pinpoint",
-				0x8018 => "Wide (S)", 0x8019 => "Wide (L)", _ => $"0x{v:X4}"
-			},
-			0x500F => Value(0xD054) == 1 ? $"Auto ({Value(0xD0B5)})" : $"{v}",
-			0x5007 => $"f/{v / 100.0}" + (mode is 2 or 4 ? " (auto)" : ""),
-			0x5010 => $"{(short)v / 1000.0:+0.0;-0.0;0} EV",
-			0xD100 => Shutter(v) + (mode is 2 or 3 ? " (auto)" : ""),
-			_ => v switch
-			{
-				2 => "Auto", 4 => "Sunny", 5 => "Fluorescent", 6 => "Incandescent", 7 => "Flash",
-				0x8010 => "Cloudy", 0x8011 => "Shade", 0x8012 => "Kelvin", 0x8013 => "Preset",
-				0x8016 => "Natural auto", _ => $"0x{v:X4}"
-			}
-		};
+		if (code == 0x500F && Value(0xD054) == 1) return $"Auto ({Value(0xD0B5)})";
+		bool auto = code == 0x5007 && mode is 2 or 4 || code == 0xD100 && mode is 2 or 3;
+		return Name(code, v) + (auto ? " (auto)" : "");
 	}
+
+	// how one value of a setting reads
+	static string Name(ushort code, uint v) => code switch
+	{
+		0xD061 or 0xD161 => v switch { 0 => "AF-S", 1 => "AF-C", 2 => code == 0xD061 ? "AF-F" : "AF-A", 3 or 4 => "MF", _ => $"{v}" },
+		Camera.AfArea => v switch
+		{
+			0x0002 => "Dynamic", 0x8010 => "Single point", 0x8011 => "Auto area", 0x8017 => "Pinpoint",
+			0x8018 => "Wide (S)", 0x8019 => "Wide (L)", _ => $"0x{v:X4}"
+		},
+		0x500F => $"{v}",
+		0x5007 => $"f/{v / 100.0}",
+		0x5010 => $"{(short)v / 1000.0:+0.0;-0.0;0} EV",
+		0xD100 => Shutter(v),
+		_ => v switch
+		{
+			2 => "Auto", 4 => "Sunny", 5 => "Fluorescent", 6 => "Incandescent", 7 => "Flash",
+			0x8010 => "Cloudy", 0x8011 => "Shade", 0x8012 => "Kelvin", 0x8013 => "Preset",
+			0x8016 => "Natural auto", _ => $"0x{v:X4}"
+		}
+	};
 
 	public static string Shutter(uint v)
 	{

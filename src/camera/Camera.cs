@@ -40,11 +40,7 @@ public partial class Camera
     int mfMove;
     int zoomWanted = -1; // zoom area not yet accepted by the camera
     long zoomDeadline, zoomRetryAt;
-    public volatile int Moved, Shot; // lens steps and photos of the running stack
-    int[] path; // timed sequence: target positions, relative to where it started
-    int leg;
-    long legStart, holdStart, moveMs, holdMs;
-    bool ease;
+    public volatile int Shot; // photos of the running stack
     long nextRefresh;
     volatile bool running = true;
     readonly string mode; // "auto", "usb", "scan" or an IP
@@ -123,7 +119,7 @@ public partial class Camera
             Goal = -1; FocusRange = 0; LensPosition = -1;
             pending.Clear(); inFlight.Clear(); refused.Clear(); lastMode = 0; watch = default;
             pinned = false; // apply again; userFocus survives a lost connection
-            if (Stacking) EndPlay("connection lost", true);
+            if (Stacking) { Message = "connection lost"; StackFailed = true; Stacking = false; }
             DropJobs(); // never resume a deletion on what may be another card
             bool browsing = false; // live view is stopped meanwhile
             while (running)
@@ -136,13 +132,11 @@ public partial class Camera
                     if (rc != 0x2019)
                     {
                         Driving = false;
-                        readyAt = Environment.TickCount64 + Math.Max(0, pauseAfterMove);
                         // keep the position up to date after a manual focus move
                         if (rc == 0xA00C) LensPosition = mfMove < 0 ? 0 : FocusRange > 0 ? FocusRange : -1;
                         else if (mfMove != 0 && LensPosition >= 0) LensPosition = Math.Max(0, LensPosition + mfMove);
                         mfMove = 0;
                         if (rc != 0x2001) Goal = -1;
-                        if (path != null && rc != 0x2001) EndPlay("sequence stopped: focus hit its limit", true);
                         Message = rc == 0x2001 ? "" : rc == 0xA00C ? "focus is at its limit" : $"manual focus: 0x{rc:X4}";
                     }
                 }
@@ -158,7 +152,6 @@ public partial class Camera
                     browsing = gallery != null;
                 }
                 if (gallery != null) { BrowseStep(gallery); continue; }
-                if (path != null) TickPlay();
                 if (zoomWanted >= 0) ApplyZoom();
                 if (Goal >= 0 && !Driving) SeekGoal();
                 if (pending.Count > 0) Verify();
@@ -216,19 +209,7 @@ public partial class Camera
         else if (name == "bracket") Bracket(a);
         else if (name == "dump") Dump();
         else if (name == "lock") ToggleExposureLock();
-        else if (name == "play") // a = ease, move ms, hold ms, targets...
-        {
-            ease = a[0] == 1;
-            (moveMs, holdMs) = (a[1], a[2]);
-            try
-            {
-                MoveTo((int)a[3]);
-                path = a.Skip(3).Select(v => (int)v - LensPosition).ToArray();
-            }
-            catch (InvalidDataException e) { EndPlay(e.Message, true); return; }
-            leg = 0;
-            holdStart = -1;
-        }
+        else if (name == "play") Play(a);
         else if (name == "set") Apply((ushort)a[0], a[1], (int)a[2], a[3]);
     }
 
@@ -421,7 +402,6 @@ public partial class Camera
     // 200 ms after each is known to work; the reliability test finds how little is enough.
     const int SettlePause = 200;
     int pauseAfterMove = SettlePause; // from the calibration; -1 = no pause
-    long readyAt; // earliest time for the next move of a timed sequence
 
     bool Drive(int by)
     {
@@ -502,54 +482,6 @@ public partial class Camera
                 Message = $"camera zoom refused (0x{rc:X4})";
             }
             zoomWanted = -1;
-        }
-    }
-
-    void EndPlay(string message, bool failed)
-    {
-        path = null;
-        Message = message;
-        StackFailed = failed;
-        Stacking = false;
-    }
-
-    // called once per live view frame, so the picture keeps updating
-    void TickPlay()
-    {
-        if (CancelStack) { EndPlay("sequence stopped", false); return; }
-        if (Driving) return;
-        long now = Environment.TickCount64;
-        if (now < readyAt) return; // the same pause between moves as everywhere else
-        if (holdStart >= 0)
-        {
-            if (now - holdStart < holdMs) return;
-            if (++leg == path.Length) { EndPlay("sequence finished", false); return; }
-            legStart = now;
-            holdStart = -1;
-        }
-        // the first leg goes straight to position 1; the others are timed
-        double t = leg == 0 ? 1 : Math.Clamp((now - legStart) / (double)moveMs, 0, 1);
-        double eased = ease ? t * t * (3 - 2 * t) : t;
-        int from = leg == 0 ? 0 : path[leg - 1];
-        int by = (int)Math.Round(from + (path[leg] - from) * eased) - Moved;
-        Message = $"position {leg + 1}/{path.Length}   (B stops)";
-        if (by == 0) { if (t >= 1) holdStart = now; return; }
-        if (Math.Abs(by) < 4 && t < 1) return; // too small to be worth a command yet
-        uint direction = by < 0 ? 1u : 2u;
-        if (Backlash > 0 && heading != 0 && heading != Math.Sign(by))
-        {
-            // take up the slack first; these steps do not count as movement
-            var taken = io.Transact(0x9204, [direction, (uint)Backlash]).code;
-            if (taken != 0x2019) heading = Math.Sign(by);
-            Driving = taken == 0x2001;
-            return;
-        }
-        var rc = io.Transact(0x9204, [direction, (uint)Math.Abs(by)]).code;
-        if (rc == 0x2001) { heading = Math.Sign(by); Moved += by; LensPosition += by; Driving = true; }
-        else if (rc != 0x2019)
-        {
-            if (Math.Abs(by) < 4) holdStart = now; // the lens refuses tiny moves
-            else EndPlay($"sequence stopped: camera returned 0x{rc:X4}", true);
         }
     }
 

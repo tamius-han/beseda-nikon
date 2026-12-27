@@ -63,7 +63,7 @@ public partial class Main
             args.Add(choices.MinBy(v => Math.Abs(Level(v) - level)));
         }
         side.Toggle();
-        cam.Moved = cam.Shot = 0;
+        cam.Shot = 0;
         cam.CancelStack = cam.StackFailed = false;
         cam.Stacking = stacking = bracketing = true;
         cam.Commands.Enqueue(("bracket", args.ToArray()));

@@ -18,17 +18,32 @@ public partial class Camera
 
     // the slow speed keeps the section older files have
     static string Section(int step) => step == MeasureStep ? "focus" : $"focus_{step}";
+    static int StepOf(string section) => section == "focus" ? MeasureStep
+        : section.StartsWith("focus_") && int.TryParse(section["focus_".Length..], out var step) ? step : 0;
 
-    // one section per speed that had a passing pause
+    // the worse of the walks from either end, one letter per pause
+    static string WalkGrades(SpeedResults speed) => string.Concat(Enumerable.Range(0, Pauses.Length).Select(i =>
+    {
+        Grade near = speed.Rows[2].Grades[i], far = speed.Rows[3].Grades[i];
+        return near == Grade.Pass && far == Grade.Pass ? 'P'
+            : near is Grade.Pass or Grade.Warn && far is Grade.Pass or Grade.Warn ? 'W' : 'F';
+    }));
+
+    // tested at all? (a lens can be too short for a speed)
+    public static bool Walked(SpeedResults speed) => speed.WalkMoves > 0;
+
+    // one section per speed: the walk grades, and the pause if every timing test had one passing
     public void SaveCalibration(string file, TestResults results)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(file));
         var config = new ConfigFile();
-        foreach (var speed in results.Speeds)
+        foreach (var speed in results.Speeds.Where(Walked))
         {
-            if (speed.Pause is not int pause) continue;
-            config.SetValue(Section(speed.Step), "pause_ms", pause); // -1 = no pause
-            config.SetValue(Section(speed.Step), "backlash", speed.Backlash);
+            var section = Section(speed.Step);
+            config.SetValue(section, "walk", WalkGrades(speed));
+            config.SetValue(section, "move_ms", speed.MoveMs);
+            config.SetValue(section, "backlash", speed.Backlash);
+            if (speed.Pause is int pause) config.SetValue(section, "pause_ms", pause); // -1 = no pause
         }
         var error = config.Save(file);
         if (error != Error.Ok) throw new IOException($"could not save: {error}");
@@ -48,6 +63,14 @@ public partial class Camera
         bool found = File.Exists(file) && config.Load(file) == Error.Ok;
         pauseAfterMove = found ? config.GetValue("focus", "pause_ms", SettlePause).AsInt32() : SettlePause;
         Backlash = found ? config.GetValue("focus", "backlash", 0).AsInt32() : 0;
+        Calibration = found ? Speeds.Concat(config.GetSections().Select(StepOf)).Distinct()
+            .Where(step => step > 0 && config.HasSectionKey(Section(step), "walk"))
+            .Select(step => new SpeedCal(step,
+                config.GetValue(Section(step), "move_ms", 110.0).AsDouble(),
+                config.GetValue(Section(step), "walk").AsString().PadRight(Pauses.Length, 'F').Take(Pauses.Length)
+                    .Select(c => c == 'P' ? Grade.Pass : c == 'W' ? Grade.Warn : Grade.Fail).ToArray(),
+                config.GetValue(Section(step), "backlash", 0).AsInt32()))
+            .ToArray() : [];
     }
 
     // there is no lens name property, so it is put together from what the lens reports

@@ -22,13 +22,14 @@ public partial class Main
         PromptAction("prompt_remove", "auto");
         PromptAction("prompt_exit", "center");
         PromptAction("prompt_options", "menu");
+        PromptAction("prompt_pull", "rotate");
         var label = marks.GetNode<RichTextLabel>("%Prompts");
         var focus = ManualFocus ? "L4 + stick" : "{prompt_focus}";
-        var text = $"[center]{focus} focus    {{prompt_set}} set position    {{prompt_remove}} remove    {{prompt_options}} options    {{prompt_exit}} exit set positions mode[/center]";
+        var text = $"[center]{focus} focus    {{prompt_set}} set position    {{prompt_remove}} remove    {{prompt_options}} options    {{prompt_pull}} focus pull    {{prompt_exit}} exit set positions mode[/center]";
         label.Set("og_text", text);
         label.Set("actions", ManualFocus
-            ? new Godot.Collections.Array { "prompt_set", "prompt_remove", "prompt_options", "prompt_exit" }
-            : new Godot.Collections.Array { "prompt_focus", "prompt_set", "prompt_remove", "prompt_options", "prompt_exit" });
+            ? new Godot.Collections.Array { "prompt_set", "prompt_remove", "prompt_options", "prompt_pull", "prompt_exit" }
+            : new Godot.Collections.Array { "prompt_focus", "prompt_set", "prompt_remove", "prompt_options", "prompt_pull", "prompt_exit" });
         label.Call("_on_switch_controller", 0, 0); // draw now, without waiting for a device change
     }
 }

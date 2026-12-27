@@ -138,8 +138,10 @@ public partial class ResultsPage : Control
         scroll.ScrollVertical = 0;
         note.Text = $"{results.Model}, {results.Lens}.  Numbers are moves of 40 steps: worst error for walks, spread for the rest.  Focus test columns are points 1-5."
             + (results.Stopped == "" ? "" : $"\nStopped early: {results.Stopped}") + $"\nLog: {results.Log}";
-        // only a finished test with a passing pause is worth keeping
-        save.Disabled = results.Speeds.All(s => s.Pause == null) || results.Stopped != "";
+        // only a finished test in which some walk did not fail is worth keeping
+        save.Disabled = results.Stopped != "" || !results.Speeds.Any(s => Camera.Walked(s)
+            && s.Rows[2].Grades.Zip(s.Rows[3].Grades).Any(g => g.First is Grade.Pass or Grade.Warn
+                && g.Second is Grade.Pass or Grade.Warn));
         DialogButtons.SetIcon(save, binds.Pad["shoot"]);
         DialogButtons.SetIcon(manual, binds.Pad["auto"]);
         DialogButtons.SetIcon(close, binds.Pad["center"]);

@@ -22,6 +22,8 @@ public class SpeedResults
     public int Backlash;  // lens steps
     public int? Pause;    // shortest pause every timing test passed with, -1 = no pause
     public int? FocusPause; // pause the focus test ran with
+    public long WalkMs, WalkMoves; // time the walk moves took, without the pauses
+    public double MoveMs => WalkMoves > 0 ? WalkMs / (double)WalkMoves : 110;
 }
 
 public class TestResults
@@ -255,6 +257,8 @@ public partial class Camera
         // half a counting move more, so that the count back does not end on a rounding edge
         Move(-end, MeasureStep / 2, name);
         int at = 0; // whole moves away from the end
+        var speed = testResults.Speeds[^1];
+        long began = System.Environment.TickCount64, pausedBefore = pausedMs, movesBefore = moveCount;
         for (int i = 0; i < Walks; i++)
         {
             int to;
@@ -262,6 +266,8 @@ public partial class Camera
             Move(to > at ? -end : end, Math.Abs(to - at) * testStep, name);
             at = to;
         }
+        speed.WalkMs += Math.Max(0, System.Environment.TickCount64 - began - (pausedMs - pausedBefore));
+        speed.WalkMoves += moveCount - movesBefore;
         return Math.Abs(Count(end, name + " back") - at * testStep) / MeasureStep;
     }
 

@@ -1,15 +1,16 @@
 using Godot;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 public partial class SideMenu : HBoxContainer
 {
-    record Item(string Name, Func<string> Value, Action<int> Change, Func<int, int> Size = null)
+    record Item(string Name, Func<string> Value, Action<int> Change)
     {
         public bool Disabled { get; init; } // greyed out
         public Func<Color> Tint { get; init; } // colour of the value
+        public Func<Choices> Values { get; init; } // set when there is a list to pick from
     }
-    // Size: the next increment in ms, set only for time values
     public Bindings Binds;
     public readonly ConfigFile Config = new();
     public Action Dump, Changed, OpenGallery, SetPositions, Generate, Shoot, Play, Bracket;
@@ -28,11 +29,10 @@ public partial class SideMenu : HBoxContainer
     PanelContainer panelTemplate;
     [Export] public StyleBox Normal, Selected; // same look as the shooting menu
     string listening;
-    double wait, timeout, hold, pending;
-    int adjusting; // direction of the time value being changed
-    bool unsaved;
+    double wait, timeout;
 
     public bool Listening => listening != null;
+    ValuePicker picker;
 
     // rows that only do something: A (or a click) runs them, pressing right does not
     static readonly HashSet<string> Actions = new()
@@ -44,6 +44,7 @@ public partial class SideMenu : HBoxContainer
     {
         panelTemplate = GetNode<PanelContainer>("%PanelTemplate");
         panelTemplate.Hide();
+        picker = ValuePicker.Create(this, panelTemplate.GetThemeStylebox("panel"), Normal, Selected);
         Config.Load("user://ui.cfg");
         Hide();
     }
@@ -85,47 +86,6 @@ public partial class SideMenu : HBoxContainer
         ResetSize();
     }
 
-    // 0.05 s steps below one second, 0.1 s above
-    static int Increment(int ms, int dir) => ms < 1000 || (ms == 1000 && dir < 0) ? 50 : 100;
-
-    // saved once the stick is released, not on every increment
-    Item Time(string name, string key, int fallback, int min, int max) => new(name,
-        () => Arrows((Get(key, fallback) / 1000.0).ToString(Get(key, fallback) < 1000 ? "0.00" : "0.0") + " s"),
-        d =>
-        {
-            int now = Get(key, fallback);
-            Config.SetValue("ui", key, Math.Clamp(now + d * Increment(now, d), min, max));
-            unsaved = true;
-        }, d => Increment(Get(key, fallback), d));
-
-    void SaveIfUnsaved()
-    {
-        if (unsaved) Config.Save("user://ui.cfg");
-        unsaved = false;
-    }
-
-    // barely pushed: a few single steps a second; fully pushed: 10 s per second
-    void AdjustTime(Item item, float x, double delta)
-    {
-        int dir = Math.Sign(x);
-        if (dir != adjusting)
-        {
-            adjusting = dir;
-            hold = 0.3; // a tap changes the value exactly once
-            pending = 0;
-            item.Change(dir);
-            return;
-        }
-        if ((hold -= delta) > 0) return;
-        float push = Math.Min(Math.Abs(x), 1);
-        pending += (200 + 9800 * push * push * push) * delta; // ms
-        for (int size = item.Size(dir); pending >= size; size = item.Size(dir))
-        {
-            pending -= size;
-            item.Change(dir);
-        }
-    }
-
     void BracketPage(List<Item> items)
     {
         bool two = Get("bracketMode", 0) == 1;
@@ -162,10 +122,9 @@ public partial class SideMenu : HBoxContainer
 
     public void Toggle()
     {
-        SaveIfUnsaved();
-        adjusting = 0;
         Visible = !Visible;
         listening = null;
+        picker.Close();
         while (pages.Count > 0) Close();
         if (Visible) Open("Menu");
     }
@@ -185,12 +144,14 @@ public partial class SideMenu : HBoxContainer
 
     public void Back()
     {
-        if (pages.Count <= 1) Toggle();
+        if (picker.IsOpen) picker.Close();
+        else if (pages.Count <= 1) Toggle();
         else Close();
     }
 
     void Close()
     {
+        picker.Close();
         var page = pages[^1];
         pages.RemoveAt(pages.Count - 1);
         RemoveChild(page.Panel);
@@ -206,7 +167,18 @@ public partial class SideMenu : HBoxContainer
     Item Flag(string name, string key, int fallback) => Choice(name, key, fallback, "Off", "On");
 
     Item Number(string name, string key, int fallback, int step, int min, int max) =>
-        new(name, () => Arrows($"{Get(key, fallback)}"), d => Set("ui", key, Math.Clamp(Get(key, fallback) + d * step, min, max)));
+        new(name, () => Arrows($"{Get(key, fallback)}"), d => Set("ui", key, Math.Clamp(Get(key, fallback) + d * step, min, max)))
+            { Values = () => Numbers(key, Get(key, fallback), Enumerable.Range(0, (max - min) / step + 1).Select(i => min + i * step).ToArray()) };
+
+    // numbers to pick from, the nearest one marked
+    Choices Numbers(string key, int now, int[] values, string unit = "") => new(
+        values.Select(v => $"{v}{unit}").ToArray(),
+        Array.IndexOf(values, values.MinBy(v => Math.Abs(v - now))),
+        i => Set("ui", key, values[i]));
+
+    // names to pick from, stored by their place in the list
+    Choices Named(string key, int now, IEnumerable<string> names) =>
+        new(names.ToArray(), now, i => Set("ui", key, i));
 
     // one of a fixed list of percentages
     Item Steps(string name, string key, int fallback, int[] values, string unit = "%") =>
@@ -215,7 +187,7 @@ public partial class SideMenu : HBoxContainer
             int at = Array.FindIndex(values, v => v >= Get(key, fallback));
             if (at < 0) at = values.Length - 1;
             Set("ui", key, values[Math.Clamp(at + d, 0, values.Length - 1)]);
-        });
+        }) { Values = () => Numbers(key, Get(key, fallback), values, unit) };
 
     int Colour(GuideOverlay.Zone zone) =>
         Math.Clamp(Get("zone" + zone.Name + "Colour", zone.Colour), 0, GuideOverlay.Palette.Length - 1);
@@ -231,17 +203,21 @@ public partial class SideMenu : HBoxContainer
         }
         items.Add(new("Colour", () => Arrows(GuideOverlay.Palette[Colour(zone)].Name),
             d => Set("ui", key + "Colour", Mathf.PosMod(Colour(zone) + d, GuideOverlay.Palette.Length)))
-            { Tint = () => GuideOverlay.Palette[Colour(zone)].Colour });
+            {
+                Tint = () => GuideOverlay.Palette[Colour(zone)].Colour,
+                Values = () => Named(key + "Colour", Colour(zone), GuideOverlay.Palette.Select(c => c.Name))
+            });
 
         // the choices depend on the selected guide
         System.Collections.Generic.List<Vector2> Places() => GuideOverlay.Positions(Get("guide", 0), PictureSize());
         int At() => Math.Clamp(Get(key + "At", 0), 0, Places().Count - 1);
-        string Where()
+        string Where(int i)
         {
-            var p = Places()[At()];
-            return At() == 0 ? "Centre" : $"{Mathf.RoundToInt(p.X * 100)}% , {Mathf.RoundToInt(p.Y * 100)}%";
+            var p = Places()[i];
+            return i == 0 ? "Centre" : $"{Mathf.RoundToInt(p.X * 100)}% , {Mathf.RoundToInt(p.Y * 100)}%";
         }
-        items.Add(new("Position", () => Arrows(Where()), d => Set("ui", key + "At", Mathf.PosMod(At() + d, Places().Count))));
+        items.Add(new("Position", () => Arrows(Where(At())), d => Set("ui", key + "At", Mathf.PosMod(At() + d, Places().Count)))
+            { Values = () => Named(key + "At", At(), Enumerable.Range(0, Places().Count).Select(Where)) });
         items.Add(Flag("Show guide", key + "Guide", 0));
         items.Add(Steps("Guide opacity", key + "Opacity", 50, new[] { 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 }));
     }
@@ -263,7 +239,8 @@ public partial class SideMenu : HBoxContainer
             items.Add(Flag("Clipping", "clipping", 0));
             int Guide() => Math.Clamp(Get("guide", 0), 0, GuideOverlay.Guides.Length - 1);
             items.Add(new("Guides", () => Arrows(GuideOverlay.Guides[Guide()]),
-                d => Set("ui", "guide", Mathf.PosMod(Guide() + d, GuideOverlay.Guides.Length))));
+                d => Set("ui", "guide", Mathf.PosMod(Guide() + d, GuideOverlay.Guides.Length)))
+                { Values = () => Named("guide", Guide(), GuideOverlay.Guides) });
             items.Add(Link("Safe zones"));
             items.Add(Number("Line thickness", "lineWidth", 1, 1, 1, 8));
         }
@@ -290,12 +267,14 @@ public partial class SideMenu : HBoxContainer
             // until changed, the padding follows half the font size
             int Half() => Get("overlaySize", 32) / 2;
             items.Add(new("Overlay padding", () => Arrows($"{Get("overlayPad", Half())}"),
-                d => Set("ui", "overlayPad", Math.Clamp(Get("overlayPad", Half()) + d * 2, 0, 200))));
+                d => Set("ui", "overlayPad", Math.Clamp(Get("overlayPad", Half()) + d * 2, 0, 200)))
+                { Values = () => Numbers("overlayPad", Get("overlayPad", Half()), Enumerable.Range(0, 101).Select(i => i * 2).ToArray()) });
             items.Add(Number("Overlay text", "overlaySize", 32, 2, 16, 64));
             items.Add(Number("Menu text", "menuSize", 26, 2, 16, 48));
             string[] corners = { "Bottom right", "Bottom left", "Top right", "Top left" };
             items.Add(new("Histogram position", () => Arrows(corners[Get("histogramCorner", 0)]),
-                d => Set("ui", "histogramCorner", Mathf.PosMod(Get("histogramCorner", 0) + d, 4))));
+                d => Set("ui", "histogramCorner", Mathf.PosMod(Get("histogramCorner", 0) + d, 4)))
+                { Values = () => Named("histogramCorner", Get("histogramCorner", 0), corners) });
             items.Add(new("Log camera values", () => "", d => { if (d > 0) Dump?.Invoke(); }));
         }
         else if (page == "Controls") { items.Add(Link("Controller")); items.Add(Link("Keyboard")); }
@@ -327,7 +306,8 @@ public partial class SideMenu : HBoxContainer
             {
                 string[] orders = { "Back to front", "Front to back", "As saved" };
                 items.Add(new("Shot order", () => Arrows(orders[Get("shotOrder", 0)]),
-                    d => Set("ui", "shotOrder", Mathf.PosMod(Get("shotOrder", 0) + d, 3))));
+                    d => Set("ui", "shotOrder", Mathf.PosMod(Get("shotOrder", 0) + d, 3)))
+                    { Values = () => Named("shotOrder", Get("shotOrder", 0), orders) });
                 items.Add(new("Shoot all positions", () => "", d => { if (d > 0 && MarksValid()) Shoot(); }));
                 if (manual) items.Add(Link("Timed sequence"));
             }
@@ -341,9 +321,6 @@ public partial class SideMenu : HBoxContainer
         }
         else if (page == "Timed sequence")
         {
-            items.Add(Choice("Transition", "playEase", 1, "Linear", "Ease in-out"));
-            items.Add(Time("Transition time", "playMoveMs", 5000, 50, 120_000));
-            items.Add(Time("Hold time", "playHoldMs", 2000, 0, 60_000));
             items.Add(new("Play", () => MarksValid() ? "" : "save positions again", d => { if (d > 0 && MarksValid()) Play(); }));
         }
         else items.Add(new("Nothing here yet", () => "", d => { }));
@@ -362,12 +339,18 @@ public partial class SideMenu : HBoxContainer
             int index = i;
             line.GuiInput += e =>
             {
-                // only the newest panel takes clicks
-                if (e is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left } && pages[^1] == opened)
+                if (pages[^1] != opened) return; // only the newest panel takes the mouse
+                bool click = e is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left };
+                // moving over a row opens its values
+                if (e is InputEventMouseMotion && (opened.Row != index || !picker.IsOpen))
                 {
                     opened.Row = index;
-                    Change(1);
+                    OpenValues();
                 }
+                if (!click) return;
+                opened.Row = index;
+                if (opened.Items[index].Values != null) OpenValues();
+                else { picker.Close(); Change(1); }
             };
             line.Show();
             list.AddChild(line);
@@ -376,6 +359,22 @@ public partial class SideMenu : HBoxContainer
     }
 
     public void Change(int by) => pages[^1].Items[pages[^1].Row].Change(by);
+
+    Item CurrentItem => pages[^1].Items[pages[^1].Row];
+
+    void OpenValues()
+    {
+        if (CurrentItem.Values is { } values) picker.Open(CurrentItem.Name, values());
+        else picker.Close();
+    }
+
+    // A: open the values or take the highlighted one; other rows act as before
+    public void Accept()
+    {
+        if (picker.IsOpen) picker.Confirm();
+        else if (CurrentItem.Values != null) OpenValues();
+        else Change(1);
+    }
 
     public void Capture(int pad, int key)
     {
@@ -397,22 +396,15 @@ public partial class SideMenu : HBoxContainer
             if (Input.IsJoyButtonPressed(d, JoyButton.DpadLeft)) v = Vector2.Zero;
         var page = pages[^1];
         wait -= delta;
-        var current = page.Items[page.Row];
-        if (current.Size != null && listening == null && Math.Abs(v.X) > Math.Abs(v.Y))
-        {
-            AdjustTime(current, v.X, delta);
-            v = Vector2.Zero; // handled
-        }
-        else
-        {
-            adjusting = 0;
-            SaveIfUnsaved();
-        }
         if (v == Vector2.Zero) wait = 0;
         else if (wait <= 0 && listening == null)
         {
             wait = Mathf.Lerp(0.4f, 0.1f, Math.Min(v.Length(), 1f));
-            if (Math.Abs(v.Y) >= Math.Abs(v.X)) page.Row = Mathf.PosMod(page.Row + Math.Sign(v.Y), page.Items.Count);
+            if (Math.Abs(v.Y) >= Math.Abs(v.X))
+            {
+                if (picker.IsOpen) picker.Move(Math.Sign(v.Y));
+                else page.Row = Mathf.PosMod(page.Row + Math.Sign(v.Y), page.Items.Count);
+            }
             else if (v.X < 0 || !IsAction(page)) Change(Math.Sign(v.X));
         }
         Position = new Vector2(Math.Min(12, GetViewportRect().Size.X - Size.X - 12), Position.Y);
@@ -426,5 +418,11 @@ public partial class SideMenu : HBoxContainer
                 line.AddThemeStyleboxOverride("panel", i == open.Row ? Selected : Normal);
                 line.Modulate = new Color(1, 1, 1, open.Items[i].Disabled ? 0.4f : 1);
             }
+        if (picker.IsOpen && pages.Count > 0)
+        {
+            var newest = pages[^1];
+            picker.Sync(newest.Items[newest.Row].Values());
+            picker.Beside(newest.Panel.GetGlobalRect(), newest.List.GetChild<Control>(newest.Row + 1).GlobalPosition.Y);
+        }
     }
 }

@@ -81,6 +81,7 @@ public partial class Main : Node2D
             "Camera and lenses often do not report reliable focus position information. Manual focus mode can therefore be [b]very[/b] unreliable, to the point of not being useful at all.",
             onContinue);
         marks.Side = side;
+        marks.Calibration = () => cam.Calibration;
         marks.Picked = GoToSelected;
         marks.SortAsked = () => OrderByDistance(side.Get("positionsSort", 0) == 0);
         marks.ClearAsked = () => dialog.Open("Clear all positions?", () => marks.Clear());
@@ -150,6 +151,8 @@ public partial class Main : Node2D
         }
         int padCode = binds.PadCode(e), keyCode = Bindings.KeyCode(e);
         if (side.Listening) { side.Capture(padCode, keyCode); return; }
+        // digits and the like go into a focus pull time field
+        if (marks.Visible && !dialog.Visible && !stacking && e is InputEventKey typing && marks.Type(typing)) return;
         string a = binds.Action(padCode, keyCode);
         if (side.Visible && padCode == (int)JoyButton.DpadLeft && !dialog.Visible) { side.Back(); return; }
         if (padCode >= 0 || keyCode >= 0) GD.Print($"{Time.GetTicksMsec()} {e.AsText()} -> {a}");
@@ -210,7 +213,7 @@ public partial class Main : Node2D
         // R2 still focuses from menu pages outside focus automation
         if (side.Visible && (a != "af" || side.InAutomation))
         {
-            if (a == "shoot") side.Change(1);
+            if (a == "shoot") side.Accept();
             if (a == "center") side.Back();
             return;
         }
@@ -218,18 +221,24 @@ public partial class Main : Node2D
         {
             if (a == "shoot")
             {
-                if (marks.InOptions) marks.Activate();
+                if (marks.InOptions || marks.InPull) marks.Activate();
                 else SavePosition();
                 return;
             }
-            if (a == "auto") { if (!marks.InOptions) marks.Delete(); return; }
+            if (a == "auto") { if (!marks.InOptions && !marks.InPull) marks.Delete(); return; }
+            if (a == "rotate") // Y: focus pull options of the selected position
+            {
+                if (!marks.TogglePull()) cam.Message = "save a position first";
+                return;
+            }
             if (a == "center")
             {
                 if (!marks.Back()) side.ShowAutomation();
                 return;
             }
         }
-        if (menu.Visible && a == "center") { menu.Toggle(); return; }
+        if (menu.Visible && a == "center") { if (!menu.Back()) menu.Toggle(); return; }
+        if (menu.Visible && a == "shoot") { menu.Accept(); return; } // no photo while the menu is open
         if (a == "auto")
         {
             if (menu.Visible) menu.Auto();
@@ -455,23 +464,20 @@ public partial class Main : Node2D
         if (order == 0) targets.Reverse();
         var moves = targets.ConvertAll(t => (uint)t).ToArray();
         side.Toggle();
-        cam.Moved = cam.Shot = 0;
+        cam.Shot = 0;
         cam.CancelStack = cam.StackFailed = false;
         cam.Stacking = stacking = true;
         cam.Commands.Enqueue(("stack", moves));
     }
 
-    // move the lens through the positions, in the order they were saved
+    // move the lens through the positions, in the order they are listed
     void StartPlay()
     {
         if (cam.Status != "" || cam.Driving) return;
-        var args = new System.Collections.Generic.List<uint>
-        {
-            (uint)side.Get("playEase", 1), (uint)side.Get("playMoveMs", 5000), (uint)side.Get("playHoldMs", 2000)
-        };
-        foreach (var mark in marks.Marks) args.Add(unchecked((uint)mark.Steps));
+        var args = new System.Collections.Generic.List<uint>();
+        foreach (var m in marks.Listed())
+            args.AddRange([(uint)m.Steps, (uint)m.TransitMs, (uint)m.HoldMs, (uint)m.Ease]);
         side.Toggle();
-        cam.Moved = 0;
         cam.CancelStack = cam.StackFailed = false;
         cam.Stacking = stacking = true;
         cam.Commands.Enqueue(("play", args.ToArray()));
@@ -653,7 +659,7 @@ public partial class Main : Node2D
         foreach (int pad in Input.GetConnectedJoypads())
             listKeys |= Input.IsJoyButtonPressed(pad, JoyButton.DpadUp) || Input.IsJoyButtonPressed(pad, JoyButton.DpadDown)
                 || Input.IsJoyButtonPressed(pad, JoyButton.DpadLeft) || Input.IsJoyButtonPressed(pad, JoyButton.DpadRight);
-        if (marks.Visible && (listKeys || marks.InOptions)) pan = Vector2.Zero;
+        if (marks.Visible && (listKeys || marks.InOptions || marks.InPull)) pan = Vector2.Zero;
 
         // L4 (or M) held: left stick up/down drives the lens instead of panning
         bool l4 = false, shift = Input.IsKeyPressed(Key.Shift);

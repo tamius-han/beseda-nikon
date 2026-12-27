@@ -8,7 +8,8 @@ public partial class FocusMarks : Control
 {
     // Steps = lens steps from the near limit (manual mode). Look = middle of the zoomed view.
     // Order = rank when sorted (0 = not sorted); Distance = measured, larger is farther (-1 = unknown)
-    public record Mark(Vector2 Point, int Steps, int Zoom, Vector2 Look, char Letter, int Order = 0, int Distance = -1);
+    public record Mark(Vector2 Point, int Steps, int Zoom, Vector2 Look, char Letter, int Order = 0, int Distance = -1,
+        int TransitMs = 5000, int HoldMs = 2000, Ease Ease = Ease.InOut);
     public readonly List<Mark> Marks = new();
     public SideMenu Side;                      // styles, text size and saved settings
     public Action Picked, SortAsked, ClearAsked;
@@ -25,7 +26,7 @@ public partial class FocusMarks : Control
 
     bool FrontFirst => Side.Get("positionsSort", 0) == 1;
     public bool InOptions => options.Visible;
-    public Mark Current => !InOptions && selected < Marks.Count ? Marks[selected] : null;
+    public Mark Current => !InOptions && !InPull && selected < Marks.Count ? Marks[selected] : null;
     public int Target => Current?.Steps ?? -1;
 
     public override void _Ready()
@@ -36,26 +37,32 @@ public partial class FocusMarks : Control
         optionRows = GetNode<VBoxContainer>("%OptionRows");
         sub = GetNode<PanelContainer>("%Sub");
         subRows = GetNode<VBoxContainer>("%SubRows");
+        BuildPull();
         Hide();
     }
 
     public void Enter()
     {
         options.Hide();
+        pull.Hide();
+        editing = false;
+        typed = null;
         open = Submenu.None;
         Theme = Side.Theme;
         var back = Side.GetNode<PanelContainer>("%PanelTemplate").GetThemeStylebox("panel");
-        foreach (var panel in new[] { list, options, sub })
+        foreach (var panel in new[] { list, options, sub, pull })
         {
             panel.AddThemeStyleboxOverride("panel", back);
             panel.CustomMinimumSize = new Vector2(Side.Theme.DefaultFontSize * 15, 0);
         }
+        picker ??= ValuePicker.Create(this, back, Side.Normal, Side.Selected);
+        picker.Close();
         Show();
         Refresh();
     }
 
     // one row, looking like a row of the other menus
-    void Row(VBoxContainer into, string name, string value, bool chosen, Action clicked)
+    HBoxContainer Row(VBoxContainer into, string name, string value, bool chosen, Action clicked, Action hovered = null)
     {
         var line = new PanelContainer();
         line.AddThemeStyleboxOverride("panel", chosen ? Side.Selected : Side.Normal);
@@ -66,9 +73,12 @@ public partial class FocusMarks : Control
         line.AddChild(pair);
         line.GuiInput += e =>
         {
-            if (e is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left }) clicked?.Invoke();
+            // deferred: both usually rebuild the rows
+            if (e is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left }) Callable.From(() => clicked?.Invoke()).CallDeferred();
+            if (e is InputEventMouseMotion && hovered != null) Callable.From(hovered).CallDeferred();
         };
         into.AddChild(line);
+        return pair;
     }
 
     static void Empty(VBoxContainer box)
@@ -102,7 +112,7 @@ public partial class FocusMarks : Control
         for (int i = 0; i < names.Length; i++)
         {
             int row = i;
-            Row(optionRows, names[i], names[i] == ClearAll ? "" : ">", option == i, () => Click(row));
+            Row(optionRows, names[i], names[i] == ClearAll ? "" : ">", option == i, () => Click(row), () => Hover(row));
         }
 
         Empty(subRows);
@@ -121,10 +131,12 @@ public partial class FocusMarks : Control
                 Row(subRows, choices[i], i == Saved(open) ? "•" : "", choice == i, () => { choice = row; Activate(); });
             }
         }
-        list.Visible = !InOptions; // the options take the list's place
+        RefreshPull();
+        list.Visible = !InOptions && !InPull; // the other menus take the list's place
         list.ResetSize();
         options.ResetSize();
         sub.ResetSize();
+        pull.ResetSize();
     }
 
     const string SortName = "Sort positions", ZoomName = "Zoom to next point", ClearAll = "Clear all positions", MeasureName = "Measuring";
@@ -137,8 +149,20 @@ public partial class FocusMarks : Control
 
     void Click(int row) { option = row; open = Submenu.None; Activate(); }
 
+    // the mouse opens a submenu without a click
+    void Hover(int row)
+    {
+        if (!InOptions || option == row && (open != Submenu.None || OptionNames[row] == ClearAll)) return;
+        option = row;
+        open = Submenu.None;
+        if (OptionNames[row] != ClearAll) Activate();
+        else Refresh();
+    }
+
     public void ToggleOptions()
     {
+        EndEdit();
+        pull.Hide();
         options.Visible = !options.Visible;
         open = Submenu.None;
         option = 0;
@@ -158,6 +182,7 @@ public partial class FocusMarks : Control
     // A on a row of the options or of a submenu
     public void Activate()
     {
+        if (InPull) { ActivatePull(); return; }
         if (open == Submenu.Sort)
         {
             Side.Store("positionsSort", choice);
@@ -186,6 +211,7 @@ public partial class FocusMarks : Control
     // stick and D-pad, called every frame
     public void Step(double delta)
     {
+        if (InPull) { PlacePicker(); PullStep(delta); return; }
         int x = 0, y = 0;
         float push = 1;
         if (InOptions)
@@ -265,6 +291,9 @@ public partial class FocusMarks : Control
         Refresh();
     }
 
+    // the positions in the order they are listed, which is the order they play in
+    public List<Mark> Listed() => View().Select(i => Marks[i]).ToList();
+
     // put n evenly spaced positions between the two saved ones
     public void Fill(int n)
     {
@@ -294,12 +323,16 @@ public partial class FocusMarks : Control
     {
         Marks.Clear();
         selected = 0;
+        pull.Hide();
+        editing = false;
+        typed = null;
         CloseOptions();
     }
 
     // B: true if it only closed the options or a submenu
     public bool Back()
     {
+        if (InPull) { BackPull(); return true; }
         if (InOptions) { Up(); return true; }
         Hide();
         return false;
@@ -328,7 +361,7 @@ public partial class FocusMarks : Control
         var panels = GetNode<Control>("Panels");
         var size = panels.GetCombinedMinimumSize();
         var usual = new Rect2(12, 200, size);
-        bool covered = !InOptions && box is { } b && usual.Intersects(b);
+        bool covered = !InOptions && !InPull && box is { } b && usual.Intersects(b);
         panels.Position = new Vector2(covered ? Size.X - 12 - size.X : 12, 200);
     }
 
