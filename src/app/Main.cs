@@ -24,6 +24,8 @@ public partial class Main : Node2D
     GuideOverlay guides;
     Vector2 pictureSize = new(1200, 800);
     Histogram histogram;
+    PlayOverlay playing;
+    RecordOverlay recording;
     ShaderMaterial zebra;
     readonly Bindings binds = new();
     bool desktopWarned; // once per run
@@ -103,6 +105,10 @@ public partial class Main : Node2D
         int saved = side.Get("rotation", -1);
         forced = saved == -1 ? null : saved;
         GetNode("UI").AddChild(histogram = new Histogram { Position = new Vector2(12, 500) });
+        GetNode("UI").AddChild(playing = new PlayOverlay());
+        GetNode("UI").MoveChild(playing, dialog.GetIndex()); // under the dialogs
+        GetNode("UI").AddChild(recording = new RecordOverlay());
+        GetNode("UI").MoveChild(recording, dialog.GetIndex());
         view.Material = zebra = new ShaderMaterial { Shader = GD.Load<Shader>("res://src/overlays/zebra.gdshader") };
         ApplySettings();
         gallery = new Gallery();
@@ -244,6 +250,11 @@ public partial class Main : Node2D
             if (menu.Visible) menu.Auto();
             else ToggleLock();
         }
+        if (a == "shoot" && (cam.VideoMode || cam.Recording != null))
+        {
+            cam.Commands.Enqueue((a, [])); // starts or stops recording
+            return;
+        }
         if (a == "shoot")
         {
             cam.Commands.Enqueue((a, []));
@@ -321,6 +332,8 @@ public partial class Main : Node2D
     void OpenGallery()
     {
         if (marks.Visible || stacking) return;
+        // browsing the card stops live view, which would end the recording
+        if (cam.Recording != null) { cam.Message = "stop recording first"; return; }
         if (menu.Visible) menu.Toggle();
         if (side.Visible) side.Toggle();
         histogram.Visible = false;
@@ -376,14 +389,17 @@ public partial class Main : Node2D
     }
 
     bool? ordering; // AF positions have to be measured before they can be ordered
+    bool orderingExact;
+    System.Collections.Generic.List<int> toMeasure; // set while measuring for a replay
 
     void OrderByDistance(bool backToFront)
     {
-        if (ManualFocus) { marks.SetDistances(marks.Marks.ConvertAll(m => m.Steps).ToArray()); return; }
+        if (ManualFocus) { marks.SetDistances(marks.Marks.ConvertAll(m => m.Steps).ToArray(), true); return; }
         if (cam.Status != "" || stacking) return;
         var spots = new System.Collections.Generic.List<uint>();
         foreach (var m in marks.Marks) spots.AddRange([(uint)m.Point.X, (uint)m.Point.Y, AreaOf(m.Zoom)]);
         ordering = backToFront;
+        orderingExact = !cam.FastMeasure;
         cam.Distances = null;
         Run("distances", spots.ToArray());
     }
@@ -470,28 +486,59 @@ public partial class Main : Node2D
         cam.Commands.Enqueue(("stack", moves));
     }
 
-    // move the lens through the positions, in the order they are listed
+    // Replay needs the distance of every position. Autofocus positions that have not
+    // been measured the accurate way are measured first.
     void StartPlay()
     {
         if (cam.Status != "" || cam.Driving) return;
-        var args = new System.Collections.Generic.List<uint>();
-        foreach (var m in marks.Listed())
-            args.AddRange([(uint)m.Steps, (uint)m.TransitMs, (uint)m.HoldMs, (uint)m.Ease]);
+        var missing = Enumerable.Range(0, marks.Marks.Count).Where(i => !marks.Marks[i].Exact).ToList();
         side.Toggle();
+        if (missing.Count == 0) { Replay(); return; }
+        var spots = new System.Collections.Generic.List<uint>();
+        foreach (var m in missing.Select(i => marks.Marks[i]))
+            spots.AddRange([(uint)m.Point.X, (uint)m.Point.Y, AreaOf(m.Zoom)]);
+        toMeasure = missing;
+        cam.FastMeasure = false;
+        cam.Distances = null;
+        Run("distances", spots.ToArray());
+    }
+
+    // move the lens through the positions, in the order they were placed
+    void Replay()
+    {
+        var args = new System.Collections.Generic.List<uint>();
+        foreach (var m in marks.Marks)
+            args.AddRange([(uint)(ManualFocus ? m.Steps : m.Distance), (uint)m.TransitMs, (uint)m.HoldMs, (uint)m.Ease]);
+        playing.Letters = string.Concat(marks.Marks.Select(m => m.Letter));
         cam.CancelStack = cam.StackFailed = false;
         cam.Stacking = stacking = true;
+        measuring = false; // back to the menu afterwards
         cam.Commands.Enqueue(("play", args.ToArray()));
     }
 
     void FinishStack()
     {
         stacking = false;
-        if (ordering != null) marks.SetDistances(cam.Distances);
+        if (ordering != null) marks.SetDistances(cam.Distances, orderingExact);
         ordering = null;
         if (saving is { } spot && cam.Measured >= 0) marks.Add(spot.Point, cam.Measured, spot.Zoom, spot.Look);
         saving = null;
         cam.Commands.Enqueue(("zoom", [(uint)zoom]));
         lastSent = -Vector2.One;
+        if (toMeasure is { } measured)
+        {
+            toMeasure = null;
+            measuring = false;
+            cam.FastMeasure = side.Get("measureMode", 1) == 0; // back to the setting
+            // go on to the replay, unless measuring failed or was stopped
+            if (cam.Distances != null && !cam.CancelStack)
+            {
+                marks.SetMeasured(measured, cam.Distances);
+                Replay();
+            }
+            else side.ShowAutomation();
+            return;
+        }
         if (bracketing) side.ShowPage("Multiple exposure");
         else if (!measuring) side.ShowAutomation();
         bracketing = false;
@@ -646,6 +693,13 @@ public partial class Main : Node2D
         int textSize = side.Get("overlaySize", 32);
         bool top = side.Get("overlayTop", 0) == 1;
         info.Update(cam, zoom, rot, forced == null, textSize, top, side.Get("overlayPad", textSize / 2), cam.AeLocked);
+        playing.TextSize = side.Theme.DefaultFontSize;
+        // clear of the info bar when that is at the bottom
+        playing.Bottom = info.Visible && !top ? info.Block + 2 * gap : 24;
+        playing.Update(cam.Stage);
+        recording.TextSize = side.Theme.DefaultFontSize;
+        recording.Top = info.Visible && top ? info.Block + 2 * gap : 12;
+        recording.Update(cam.Recording);
         var pan = menu.Visible || side.Visible ? Vector2.Zero : Input.GetVector("ui_left", "ui_right", "ui_up", "ui_down");
         float Axis(Key minus, Key plus) => (Input.IsKeyPressed(plus) ? 1 : 0) - (Input.IsKeyPressed(minus) ? 1 : 0);
         var spot = new Vector2(Axis(Key.A, Key.D), Axis(Key.W, Key.S));

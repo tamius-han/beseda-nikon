@@ -119,6 +119,7 @@ public partial class Camera
             Goal = -1; FocusRange = 0; LensPosition = -1;
             pending.Clear(); inFlight.Clear(); refused.Clear(); lastMode = 0; watch = default;
             pinned = false; // apply again; userFocus survives a lost connection
+            ResetRecording();
             if (Stacking) { Message = "connection lost"; StackFailed = true; Stacking = false; }
             DropJobs(); // never resume a deletion on what may be another card
             bool browsing = false; // live view is stopped meanwhile
@@ -152,6 +153,7 @@ public partial class Camera
                     browsing = gallery != null;
                 }
                 if (gallery != null) { BrowseStep(gallery); continue; }
+                PollRecording();
                 if (zoomWanted >= 0) ApplyZoom();
                 if (Goal >= 0 && !Driving) SeekGoal();
                 if (pending.Count > 0) Verify();
@@ -164,6 +166,7 @@ public partial class Camera
         }
         finally
         {
+            try { if (Recording != null) StopRecording(); } catch { } // closing the app
             try { if (AeLocked) Unlock(); } catch { AeLocked = false; }
             try { RestoreFocusArea(); } catch { }
             try { io.Transact(0x9202, []); io.Transact(0x1003, []); } catch { }
@@ -179,7 +182,7 @@ public partial class Camera
             catch (InvalidDataException e) { Message = $"pinpoint focus: {e.Message}"; return; }
             LensPosition = -1; Goal = -1; heading = 0; io.Transact(0x90C1, []); Ready();
         }
-        else if (name == "shoot") { io.Transact(0x9207, [0xFFFFFFFF, 0]); Ready(); }
+        else if (name == "shoot") Shutter();
         else if (name == "zoom") // a[0] = level, 0 = whole frame
         {
             var widths = ZoomWidths;
@@ -459,6 +462,7 @@ public partial class Camera
         var (code, data) = io.Transact(0x9203, []);
         int start = code == 0x2001 ? data.AsSpan().IndexOf(new byte[] { 0xFF, 0xD8, 0xFF }) : -1;
         if (start >= 0) Latest = new Frame(data[..start], data[start..]);
+        PollRecording(); // long jobs grab frames, and recording goes on during them
     }
 
     // Just after a photo the camera refuses zoom changes, so keep trying
@@ -542,6 +546,7 @@ public partial class Camera
         foreach (ushort prop in new ushort[] { 0x500F, 0x5007, 0xD100, 0x5005, 0xD054, 0x500E, 0xD061, 0xD161, 0x5010, 0xD1B1, 0xD0B5, AfArea })
             if (ReadProp(prop) is { } p) Props[prop] = p;
         CheckAperture();
+        if (ReadProp(0xD1A6) is { } selector) videoSwitch = (int)selector.Current; // photo/video switch
         LoadCalibration();
         nextRefresh = Environment.TickCount64 + 1000;
     }
