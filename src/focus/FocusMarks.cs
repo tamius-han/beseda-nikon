@@ -9,7 +9,8 @@ public partial class FocusMarks : Control
     // Steps = lens steps from the near limit (manual mode). Look = middle of the zoomed view.
     // Order = rank when sorted (0 = not sorted); Distance = measured, larger is farther (-1 = unknown)
     public record Mark(Vector2 Point, int Steps, int Zoom, Vector2 Look, char Letter, int Order = 0, int Distance = -1,
-        int TransitMs = 5000, int HoldMs = 2000, Ease Ease = Ease.InOut);
+        int TransitMs = 5000, int HoldMs = 2000, Ease Ease = Ease.InOut,
+        bool Exact = false); // Exact: Distance is good enough to replay
     public readonly List<Mark> Marks = new();
     public SideMenu Side;                      // styles, text size and saved settings
     public Action Picked, SortAsked, ClearAsked;
@@ -281,18 +282,10 @@ public partial class FocusMarks : Control
     {
         var letter = FreeLetter();
         if (letter == default) return;
-        Marks.Add(new(point, steps, zoom, look, letter, 0, Manual ? steps : -1));
+        Marks.Add(new(point, steps, zoom, look, letter, 0, Manual ? steps : -1, Exact: Manual));
         selected = Marks.Count - 1;
-        if (Manual) // already measured: sort back to front straight away
-        {
-            Side.Store("positionsSort", 0);
-            SetDistances(Marks.Select(m => m.Steps).ToArray());
-        }
         Refresh();
     }
-
-    // the positions in the order they are listed, which is the order they play in
-    public List<Mark> Listed() => View().Select(i => Marks[i]).ToList();
 
     // put n evenly spaced positions between the two saved ones
     public void Fill(int n)
@@ -303,9 +296,8 @@ public partial class FocusMarks : Control
         {
             float t = i / (n + 1f);
             int steps = Mathf.RoundToInt(Mathf.Lerp(a.Steps, b.Steps, t));
-            Marks.Insert(i, new(a.Point.Lerp(b.Point, t), steps, a.Zoom, a.Look.Lerp(b.Look, t), FreeLetter(), 0, steps));
+            Marks.Insert(i, new(a.Point.Lerp(b.Point, t), steps, a.Zoom, a.Look.Lerp(b.Look, t), FreeLetter(), 0, steps, Exact: true));
         }
-        SetDistances(Marks.Select(m => m.Steps).ToArray()); // Fill is manual mode only
         selected = 0;
         Refresh();
     }
@@ -338,12 +330,20 @@ public partial class FocusMarks : Control
         return false;
     }
 
-    public void SetDistances(int[] distances)
+    public void SetDistances(int[] distances, bool exact)
     {
         if (distances == null || distances.Length != Marks.Count) return;
-        for (int i = 0; i < Marks.Count; i++) Marks[i] = Marks[i] with { Distance = distances[i], Order = 1 };
+        for (int i = 0; i < Marks.Count; i++) Marks[i] = Marks[i] with { Distance = distances[i], Order = 1, Exact = exact };
         Rank();
         Refresh();
+    }
+
+    // accurate distances of some positions, without sorting the list
+    public void SetMeasured(List<int> which, int[] distances)
+    {
+        for (int i = 0; i < which.Count; i++)
+            Marks[which[i]] = Marks[which[i]] with { Distance = distances[i], Exact = true };
+        Rank(); // a list that is sorted already stays in step
     }
 
     // number the sorted positions in the chosen direction

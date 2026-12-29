@@ -82,7 +82,7 @@ public partial class FocusMarks
         Refresh();
     }
 
-    bool IsFirst => View()[0] == selected;
+    bool IsFirst => selected == 0; // playing goes in the order placed
     bool OnTime => pullRow != EaseRow;
     int Value => pullRow == TransitRow ? Marks[selected].TransitMs : Marks[selected].HoldMs;
 
@@ -266,10 +266,8 @@ public partial class FocusMarks
     // lens steps travelled to get here, null if not known
     int? Travel()
     {
-        var view = View();
-        int at = view.IndexOf(selected);
-        if (at <= 0) return null;
-        int a = Marks[view[at - 1]].Distance, b = Marks[selected].Distance;
+        if (selected <= 0) return null;
+        int a = Marks[selected - 1].Distance, b = Marks[selected].Distance;
         return a < 0 || b < 0 ? null : Math.Abs(b - a);
     }
 
@@ -298,7 +296,7 @@ public partial class FocusMarks
         {
             var grades = (At30: Grade.Blank, At60: Grade.Blank);
             var speeds = Calibration?.Invoke() ?? [];
-            if (Travel() is not int distance) note = "Sort positions to check the speed.";
+            if (Travel() is not int distance) note = "Speed check needs both positions measured: sort or replay.";
             else
             {
                 grades = FocusPull.Check(distance, mark.TransitMs, mark.Ease, speeds);
@@ -309,7 +307,6 @@ public partial class FocusMarks
             transit.AddChild(new Symbols { At30 = grades.At30, At60 = grades.At60,
                 CustomMinimumSize = new Vector2(size * 1.7f, size * 0.8f), SizeFlagsVertical = SizeFlags.ShrinkCenter });
         }
-        if (!Manual) note += " Playing is only available in manual focus mode.";
         Row(pullRows, "Hold time", Field(HoldRow, mark.HoldMs), pullRow == HoldRow, () => ClickPull(HoldRow), () => HoverPull(HoldRow));
         easeLine = (PanelContainer)Row(pullRows, "Transition", $"<  {EaseNames[(int)mark.Ease]}  >", pullRow == EaseRow,
             () => OpenEases(), () => HoverPull(EaseRow)).GetParent();

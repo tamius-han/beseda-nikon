@@ -3,9 +3,14 @@ using System.Diagnostics;
 using System.IO;
 using System.Threading;
 
+// what playback is doing: heading to position Index, or holding there. Start = tick count,
+// Ms = how long the stage should take (0 = not set)
+public record PlayStage(int Index, bool Moving, long Start, int Ms);
+
 // playing the positions back, on the camera thread
 public partial class Camera
 {
+    public volatile PlayStage Stage; // null when not playing
     public volatile SpeedCal[] Calibration = []; // walk test results for this lens
 
     // a = target, transit ms, hold ms, ease for every position, in playing order
@@ -13,16 +18,18 @@ public partial class Camera
     {
         int usual = pauseAfterMove, count = a.Length / 4;
         bool done = false;
+        Message = ""; // the overlay shows the progress
         long late = 0; // the worst transit overrun
         try
         {
             for (int i = 0; i < count; i++)
             {
                 int target = (int)a[4 * i];
-                Message = $"position {i + 1}/{count}   (B stops)";
+                Stage = new(i, true, Environment.TickCount64, i == 0 ? 0 : (int)a[4 * i + 1]);
                 if (i == 0) MoveTo(target); // no transit time: straight there
                 else late = Math.Max(late, Glide(target, (int)a[4 * i + 1], (Ease)a[4 * i + 3]));
                 pauseAfterMove = usual;
+                Stage = new(i, false, Environment.TickCount64, (int)a[4 * i + 2]);
                 for (var held = Stopwatch.StartNew(); held.ElapsedMilliseconds < a[4 * i + 2]; Thread.Sleep(10)) Step();
             }
             done = true;
@@ -32,6 +39,7 @@ public partial class Camera
         finally
         {
             pauseAfterMove = usual;
+            Stage = null;
             StackFailed = !done && !CancelStack;
             Stacking = false;
         }

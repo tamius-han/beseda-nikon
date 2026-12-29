@@ -309,7 +309,7 @@ public partial class SideMenu : HBoxContainer
                     d => Set("ui", "shotOrder", Mathf.PosMod(Get("shotOrder", 0) + d, 3)))
                     { Values = () => Named("shotOrder", Get("shotOrder", 0), orders) });
                 items.Add(new("Shoot all positions", () => "", d => { if (d > 0 && MarksValid()) Shoot(); }));
-                if (manual) items.Add(Link("Timed sequence"));
+                items.Add(Link("Replay sequence"));
             }
         }
         else if (page == "Multiple exposure") BracketPage(items);
@@ -319,7 +319,7 @@ public partial class SideMenu : HBoxContainer
             items.Add(new("Full", () => "", d => { if (d > 0) TestFocus(10, false); }));
             items.Add(new("Fullest", () => "", d => { if (d > 0) TestFocus(10, true); }));
         }
-        else if (page == "Timed sequence")
+        else if (page == "Replay sequence")
         {
             items.Add(new("Play", () => MarksValid() ? "" : "save positions again", d => { if (d > 0 && MarksValid()) Play(); }));
         }
