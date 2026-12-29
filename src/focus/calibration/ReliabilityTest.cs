@@ -76,6 +76,7 @@ public partial class Camera
     int testReps;
     List<string> trace; // one line per lens move while testing, else null
     string phase = "";
+    readonly Dictionary<int, int> countOffsets = new(); // per end, see CountOffset
 
     static int WalkUnit => 2;
     static int RangeUnit => 2 + Pauses.Length;
@@ -118,6 +119,7 @@ public partial class Camera
         segments = new Grade[Speeds.Length * Block + Once];
         (testStarted, moveCount, pausedMs, testReps, focusPause) = (System.Environment.TickCount64, 0, 0, reps, 50);
         Progress = null;
+        countOffsets.Clear();
         try
         {
             pauseAfterMove = SettlePause;
@@ -247,10 +249,35 @@ public partial class Camera
         }
     }
 
+    // How far a count comes out from the true distance when nothing went wrong, in lens
+    // steps. The walks leave the end by half a counting move, and whether the move that
+    // runs into the stop on the way back is counted depends on the lens. So it is measured:
+    // straight out and back with the safe pause, the middle of three tries.
+    int CountOffset(int end)
+    {
+        if (countOffsets.TryGetValue(end, out var known)) return known;
+        int away = Math.Clamp(FocusRange / MeasureStep - 2, 1, 10) * MeasureStep, pause = pauseAfterMove;
+        List<int> found = new();
+        for (int r = 1; r <= 3; r++)
+        {
+            pauseAfterMove = SettlePause;
+            ToLimit(end);
+            Move(-end, MeasureStep / 2, "count reference");
+            Move(-end, away, "count reference", MeasureStep);
+            found.Add(Count(end, "count reference back", true) - away);
+        }
+        pauseAfterMove = pause;
+        // more than one counting move is not a matter of rounding: leave that to show
+        int offset = Math.Clamp(found.Order().ElementAt(1), -MeasureStep, MeasureStep);
+        trace?.Add($"count offset at {(end < 0 ? "near" : "far")} end,{offset},tries {string.Join(" ", found)}");
+        return countOffsets[end] = offset;
+    }
+
     // From one end: random moves inside the range, then count back to that end.
     // Returns how far off the count is.
     int Walk(int end, int moves, int pause, string name)
     {
+        int offset = CountOffset(end);
         pauseAfterMove = SettlePause;
         ToLimit(end);
         pauseAfterMove = pause;
@@ -268,12 +295,13 @@ public partial class Camera
         }
         speed.WalkMs += Math.Max(0, System.Environment.TickCount64 - began - (pausedMs - pausedBefore));
         speed.WalkMoves += moveCount - movesBefore;
-        return Math.Abs(Count(end, name + " back") - at * testStep) / MeasureStep;
+        return Off(Count(end, name + " back") - offset - at * testStep, name);
     }
 
     // the same with more moves, each at one of the run's speeds picked at random
     int MixedWalk(int end, int pause, string name)
     {
+        int offset = CountOffset(end);
         pauseAfterMove = SettlePause;
         ToLimit(end);
         pauseAfterMove = pause;
@@ -287,7 +315,14 @@ public partial class Camera
             Move(to > at ? -end : end, Math.Abs(to - at) * MeasureStep, name, steps[Random.Shared.Next(steps.Length)]);
             at = to;
         }
-        return Math.Abs(Count(end, name + " back", true) - at * MeasureStep) / MeasureStep;
+        return Off(Count(end, name + " back", true) - offset - at * MeasureStep, name);
+    }
+
+    // in moves; the log keeps which way it was off
+    int Off(int steps, string name)
+    {
+        trace?.Add($"{name} off,{steps}");
+        return Math.Abs(steps) / MeasureStep;
     }
 
     void MixedWalks(TestRow[] rows)
