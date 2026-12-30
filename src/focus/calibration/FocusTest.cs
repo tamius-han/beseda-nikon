@@ -2,7 +2,7 @@ using Godot;
 using System.Collections.Generic;
 using System.IO;
 
-// Focus reliability test: pick the focus points, run, show the table
+// Calibration: pick the focus points, run, show the table
 public partial class Main
 {
     bool testing;
@@ -68,7 +68,7 @@ public partial class Main
         PromptAction("prompt_set", "shoot");
         PromptAction("prompt_exit", "center");
         var label = testScreen.GetNode<RichTextLabel>("%Prompts");
-        label.Set("og_text", "[center]{prompt_focus} autofocus    {prompt_set} select point    {prompt_exit} cancel test[/center]");
+        label.Set("og_text", "[center]{prompt_focus} autofocus    {prompt_set} select point    {prompt_exit} cancel calibration[/center]");
         label.Set("actions", new Godot.Collections.Array { "prompt_focus", "prompt_set", "prompt_exit" });
         label.Call("_on_switch_controller", 0, 0); // draw now, without waiting for a device change
     }
@@ -78,7 +78,7 @@ public partial class Main
 
     void FocusTestInput(string a)
     {
-        if (a == "center") dialog.Open("Cancel focus test?", EndFocusTest);
+        if (a == "center") dialog.Open("Cancel calibration?", EndFocusTest);
         if (a == "af") // at the square
         {
             SendPoint(point);
@@ -97,6 +97,54 @@ public partial class Main
         cam.Progress = null;
         cam.Results = null;
         Run("reliability", [(uint)testReps, testFullest ? 1u : 0u, .. spots]);
+        ShowProgress();
+    }
+
+    // the manual tests need no focus points
+    void StartManualCalibration(int[] pauses)
+    {
+        if (cam.Status != "" || cam.Driving) return;
+        side.Toggle();
+        testing = true;
+        cam.Progress = null;
+        cam.Results = null;
+        Run("manual_calibration", System.Array.ConvertAll(pauses, p => (uint)p));
+        ShowProgress();
+    }
+
+    void StartStepTest()
+    {
+        if (cam.Status != "" || cam.Driving) return;
+        // it uses the pause calibration found, and replay needs the calibration anyway
+        if (!System.Array.Exists(cam.Calibration, s => s.Step == Camera.MeasureStep && s.Shortest(Grade.Warn) != null))
+        {
+            dialog.Notice("Run a calibration of this lens first.");
+            return;
+        }
+        side.Toggle();
+        testing = true;
+        cam.Progress = null;
+        cam.Results = null;
+        Run("step_test", []);
+        ShowProgress();
+    }
+
+    void SaveStepResults(TestResults results)
+    {
+        side.ShowAutomation();
+        if (results.Stopped != "") { dialog.Notice($"Step test stopped: {results.Stopped}"); return; }
+        try
+        {
+            cam.SaveSteps(results);
+            dialog.Notice(results.Speeds.Count == 0
+                ? $"Moves of {Camera.StepSizes[0]} steps already miss. Replay stays with moves of {Camera.MeasureStep}."
+                : $"Smallest reliable step: {results.Speeds[^1].Step}. Saved for this lens.");
+        }
+        catch (System.Exception e) when (e is IOException or System.UnauthorizedAccessException) { dialog.Notice($"Not saved: {e.Message}"); }
+    }
+
+    void ShowProgress()
+    {
         if (progressPanel == null)
         {
             progressPanel = new ProgressPanel { Source = () => cam.Progress, Close = () => cam.CancelStack = true };
@@ -119,7 +167,8 @@ public partial class Main
         testing = false;
         progressPanel?.Hide();
         var results = cam.Results;
-        if (results == null) { dialog.Notice("The focus test did not finish."); return; }
+        if (results == null) { dialog.Notice("The calibration did not finish."); return; }
+        if (results.Kind == "steps") { SaveStepResults(results); return; }
         if (resultsPage == null)
         {
             resultsPage = new ResultsPage();
@@ -127,20 +176,24 @@ public partial class Main
             GetNode("UI").MoveChild(resultsPage, dialog.GetIndex()); // over everything but the dialogs
         }
         resultsPage.Save = () => SaveTestResults(results);
+        resultsPage.SaveNamed = name => SaveTestResults(results, name);
         resultsPage.Close = () => { resultsPage.Hide(); side.ShowAutomation(); };
         resultsPage.Fill(results, binds);
     }
 
-    void SaveTestResults(TestResults results)
+    void SaveTestResults(TestResults results, string name = null)
     {
         if (dialog.Visible) return;
         try
         {
-            cam.SaveCalibration(Camera.LensFile(results.Model, results.Lens), results);
+            var file = Camera.CalibrationFile(results.Model, results.Lens, results.Kind, name);
+            cam.SaveCalibration(file, results);
             resultsPage.Close();
             cam.Message = "calibration saved";
+            // the new one is in use from now on, for the lens that was tested
+            cam.SelectProfile(file, results.Model, results.Lens);
             var fallback = Camera.DefaultFile(results.Model);
-            if (!File.Exists(fallback))
+            if (results.Kind != "manual" && !File.Exists(fallback))
                 dialog.Open($"Use these results as the default for {results.Model}?", () =>
                 {
                     try { cam.SaveCalibration(fallback, results); }

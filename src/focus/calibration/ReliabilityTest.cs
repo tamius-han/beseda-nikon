@@ -29,6 +29,7 @@ public class SpeedResults
 public class TestResults
 {
     public string Model, Lens, Stopped = "", Log = "";
+    public string Kind = "short"; // short, full, fullest or manual: part of the file name
     public List<SpeedResults> Speeds = new(); // fastest first, in the order tested
     public int[] Steps = Camera.Speeds; // the speeds this run covers
 }
@@ -38,6 +39,7 @@ public class TestResults
 public record TestProgress(Grade[] Segments, int Current, float Fraction, string Name,
     TestRow[] Rows, int[] Running, int Column, int Run, int Reps, long Started, long At, long Left)
 {
+    public string[] Columns { get; init; } // null = one column per pause
     public int Percent
     {
         get
@@ -49,7 +51,7 @@ public record TestProgress(Grade[] Segments, int Current, float Fraction, string
     }
 }
 
-// Focus reliability test: the same moves counted several times with shorter and shorter
+// Calibration: the same moves counted several times with shorter and shorter
 // pauses between them. No backlash compensation here, this shows what the lens really does.
 public partial class Camera
 {
@@ -115,6 +117,7 @@ public partial class Camera
         trace = new() { "phase,steps,response,milliseconds,busy_polls,false_end,pause" };
         var results = testResults = new TestResults { Model = Model, Lens = LensName };
         (testFullest, quick) = (fullest, !fullest && reps < 10);
+        results.Kind = fullest ? "fullest" : quick ? "short" : "full";
         Results = null;
         segments = new Grade[Speeds.Length * Block + Once];
         (testStarted, moveCount, pausedMs, testReps, focusPause) = (System.Environment.TickCount64, 0, 0, reps, 50);
@@ -275,7 +278,7 @@ public partial class Camera
 
     // From one end: random moves inside the range, then count back to that end.
     // Returns how far off the count is.
-    int Walk(int end, int moves, int pause, string name)
+    int Walk(int end, int moves, int pause, string name, int points = Walks)
     {
         int offset = CountOffset(end);
         pauseAfterMove = SettlePause;
@@ -286,7 +289,7 @@ public partial class Camera
         int at = 0; // whole moves away from the end
         var speed = testResults.Speeds[^1];
         long began = System.Environment.TickCount64, pausedBefore = pausedMs, movesBefore = moveCount;
-        for (int i = 0; i < Walks; i++)
+        for (int i = 0; i < points; i++)
         {
             int to;
             do to = Random.Shared.Next(1, moves - 1); while (to == at);
@@ -522,7 +525,10 @@ public partial class Camera
             Directory.CreateDirectory(folder);
             results.Log = $"{folder}/focus_{DateTime.Now:yyyyMMdd_HHmmss}.csv";
             File.WriteAllLines(results.Log, trace);
-            File.WriteAllLines(Path.ChangeExtension(results.Log, ".txt"), results.Speeds.SelectMany(speed => speed.Rows.Where((_, t) => speed.Step == MeasureStep || t < PerSpeed).Select(row =>
+            File.WriteAllLines(Path.ChangeExtension(results.Log, ".txt"), results.Kind == "manual"
+                ? results.Speeds.SelectMany(speed => speed.Rows.Select(row =>
+                    $"speed {speed.Step}, pause {speed.Pause}, {row.Name}: {row.Spreads[0]} {row.Grades[0]}"))
+                : results.Speeds.SelectMany(speed => speed.Rows.Where((_, t) => speed.Step == MeasureStep || t < PerSpeed).Select(row =>
                 $"speed {speed.Step}, {row.Name}: " + string.Join("  ", row.Grades.Select((g, i) =>
                     $"{(Pauses[i] < 0 ? "none" : Pauses[i])}={(g is Grade.Blank or Grade.Skipped ? "-" : $"{row.Spreads[i]} {g}")}")))));
         }

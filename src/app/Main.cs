@@ -78,7 +78,10 @@ public partial class Main : Node2D
         marks = Add<FocusMarks>("res://src/focus/FocusMarks.tscn");
         side.SetPositions = EnterPositions;
         side.OpenGallery = OpenGallery;
+        side.Cam = cam;
         side.TestFocus = StartFocusTest;
+        side.ManualTest = StartManualCalibration;
+        side.StepTest = StartStepTest;
         side.ConfirmManual = onContinue => dialog.Warn(
             "Camera and lenses often do not report reliable focus position information. Manual focus mode can therefore be [b]very[/b] unreliable, to the point of not being useful at all.",
             onContinue);

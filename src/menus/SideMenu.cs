@@ -12,9 +12,12 @@ public partial class SideMenu : HBoxContainer
         public Func<Choices> Values { get; init; } // set when there is a list to pick from
     }
     public Bindings Binds;
+    public Camera Cam; // for the lens profiles
     public readonly ConfigFile Config = new();
     public Action Dump, Changed, OpenGallery, SetPositions, Generate, Shoot, Play, Bracket;
     public Action<int, bool> TestFocus; // repetitions, try every pause
+    public Action StepTest;
+    public Action<int[]> ManualTest;    // pause after each move for every speed, fastest first
     public Action<bool> SetBracketEnd;
     public Action<Action> ConfirmManual; // warns, then runs the action if accepted
     public Func<bool, string> EndText;
@@ -296,28 +299,65 @@ public partial class SideMenu : HBoxContainer
                     if (manual) Switch();
                     else ConfirmManual(Switch);
                 }));
-            items.Add(Link("Focus reliability test"));
+            items.Add(Link("Lens profile"));
+            items.Add(Link("Calibration"));
             if (manual && MarkCount() == 2)
             {
                 items.Add(Number("Positions between", "stackCount", 5, 1, 1, 50));
                 items.Add(new("Generate focus stack", () => "", d => { if (d > 0 && MarksValid()) Generate(); }));
             }
-            if (MarkCount() >= 2)
-            {
-                string[] orders = { "Back to front", "Front to back", "As saved" };
-                items.Add(new("Shot order", () => Arrows(orders[Get("shotOrder", 0)]),
-                    d => Set("ui", "shotOrder", Mathf.PosMod(Get("shotOrder", 0) + d, 3)))
-                    { Values = () => Named("shotOrder", Get("shotOrder", 0), orders) });
-                items.Add(new("Shoot all positions", () => "", d => { if (d > 0 && MarksValid()) Shoot(); }));
-                items.Add(Link("Replay sequence"));
-            }
+            // always listed; the two that need something to move between are greyed out until then
+            bool few = MarkCount() < 2;
+            string[] orders = { "Back to front", "Front to back", "As saved" };
+            items.Add(new("Shot order", () => Arrows(orders[Get("shotOrder", 0)]),
+                d => Set("ui", "shotOrder", Mathf.PosMod(Get("shotOrder", 0) + d, 3)))
+                { Values = () => Named("shotOrder", Get("shotOrder", 0), orders) });
+            items.Add(new("Shoot all positions", () => "", d => { if (d > 0 && !few && MarksValid()) Shoot(); }) { Disabled = few });
+            items.Add(new("Replay sequence", () => ">", d => { if (d > 0 && !few) Open("Replay sequence"); }) { Disabled = few });
         }
         else if (page == "Multiple exposure") BracketPage(items);
-        else if (page == "Focus reliability test")
+        else if (page == "Lens profile") ProfilePage(items);
+        else if (page == "More profiles")
+        {
+            foreach (var camera in Camera.ProfileCameras())
+                items.Add(new(camera, () => ">", d => { if (d > 0) Open("camera:" + camera); }));
+        }
+        else if (page.StartsWith("camera:"))
+        {
+            var camera = page["camera:".Length..];
+            foreach (var lens in Camera.ProfileLenses(camera))
+                items.Add(new(LensTitle(lens), () => ">", d =>
+                {
+                    if (d <= 0) return;
+                    var found = Camera.LensProfiles(camera, lens);
+                    if (found.Count == 1) Use(found[0].Path); // nothing to choose between
+                    else Open($"lens:{camera}|{lens}");
+                }));
+        }
+        else if (page.StartsWith("lens:"))
+        {
+            var parts = page["lens:".Length..].Split('|');
+            foreach (var profile in Camera.LensProfiles(parts[0], parts[1])) items.Add(ProfileRow(profile));
+        }
+        else if (page == "Calibration")
         {
             items.Add(new("Short", () => "", d => { if (d > 0) TestFocus(5, false); }));
             items.Add(new("Full", () => "", d => { if (d > 0) TestFocus(10, false); }));
             items.Add(new("Fullest", () => "", d => { if (d > 0) TestFocus(10, true); }));
+            items.Add(Link("Manual"));
+            items.Add(new("Smallest step", () => "", d => { if (d > 0) StepTest(); }));
+        }
+        else if (page == "Manual")
+        {
+            // fine steps where they matter
+            int[] pauses = [.. Enumerable.Range(0, 21), 25, 30, 35, 40, 45, 50, 60, 70, 80, 90, 100,
+                110, 120, 130, 140, 150, 160, 170, 180, 190, 200];
+            foreach (int speed in Camera.Speeds)
+                items.Add(Steps($"Safe pause, speed {speed}", $"manualPause{speed}", 200, pauses, " ms"));
+            items.Add(new("Run tests", () => "", d =>
+            {
+                if (d > 0) ManualTest(Array.ConvertAll(Camera.Speeds, speed => Get($"manualPause{speed}", 200)));
+            }));
         }
         else if (page == "Replay sequence")
         {
@@ -327,7 +367,8 @@ public partial class SideMenu : HBoxContainer
 
         var panel = (PanelContainer)panelTemplate.Duplicate();
         AddChild(panel);
-        panel.GetNode<Label>("Column/Title").Text = page;
+        panel.GetNode<Label>("Column/Title").Text = page.StartsWith("camera:") ? page["camera:".Length..]
+            : page.StartsWith("lens:") ? LensTitle(page[(page.IndexOf('|') + 1)..]) : page;
         var list = panel.GetNode<VBoxContainer>("Column/List");
         var template = list.GetNode<PanelContainer>("RowTemplate");
         template.Hide();
@@ -356,6 +397,33 @@ public partial class SideMenu : HBoxContainer
             list.AddChild(line);
         }
         panel.Show();
+    }
+
+    // the folder name without an unknown manufacturer
+    static string LensTitle(string lens) =>
+        (lens.StartsWith("unknown_") ? lens["unknown_".Length..] : lens).Replace('_', ' ');
+
+    void ProfilePage(List<Item> items)
+    {
+        var found = Cam.CurrentProfiles();
+        // one picked from another lens or camera under "More"
+        if (Cam.ActiveProfile is { } active && !found.Exists(p => p.Path == active))
+            found.Insert(0, new(active, $"{Camera.ProfileName(active)} (other lens)"));
+        foreach (var profile in found) items.Add(ProfileRow(profile));
+        if (found.Count == 0) items.Add(new("No profiles for this lens", () => "", d => { }) { Disabled = true });
+        items.Add(new("More", () => ">", d => { if (d > 0) Open("More profiles"); }));
+    }
+
+    Item ProfileRow(Profile profile) =>
+        new(profile.Label, () => Cam.ActiveProfile == profile.Path ? "•" : "", d => { if (d > 0) Use(profile.Path); });
+
+    // pick a profile and return to the first list
+    void Use(string file)
+    {
+        if (Cam.Status != "") { Cam.Message = "connect the camera first: a profile is picked for its lens"; return; }
+        Cam.SelectProfile(file);
+        while (pages.Count > 0 && pages[^1].Name != "Focus automation") Close();
+        Open("Lens profile");
     }
 
     public void Change(int by) => pages[^1].Items[pages[^1].Row].Change(by);
@@ -409,15 +477,22 @@ public partial class SideMenu : HBoxContainer
         }
         Position = new Vector2(Math.Min(12, GetViewportRect().Size.X - Size.X - 12), Position.Y);
         foreach (var open in pages)
+        {
+            // a list too long for the screen shows a window that follows the chosen row
+            int fit = Math.Max(4, (int)((GetViewportRect().Size.Y - Position.Y - 80) / (Theme.DefaultFontSize * 1.4f + 24)));
+            int first = Math.Clamp(open.Row - fit / 2, 0, Math.Max(0, open.Items.Count - fit));
             for (int i = 0; i < open.Items.Count; i++)
             {
                 var line = open.List.GetChild<PanelContainer>(i + 1); // 0 is the template
+                line.Visible = i >= first && i < first + fit;
                 line.GetNode<Label>("Pair/Name").Text = open.Items[i].Name;
                 line.GetNode<Label>("Pair/Value").Text = open.Items[i].Value();
                 line.GetNode<Label>("Pair/Value").SelfModulate = open.Items[i].Tint?.Invoke() ?? Colors.White;
                 line.AddThemeStyleboxOverride("panel", i == open.Row ? Selected : Normal);
                 line.Modulate = new Color(1, 1, 1, open.Items[i].Disabled ? 0.4f : 1);
             }
+            open.Panel.ResetSize();
+        }
         if (picker.IsOpen && pages.Count > 0)
         {
             var newest = pages[^1];

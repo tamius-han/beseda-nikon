@@ -3,12 +3,17 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-// Full screen table of the focus reliability test
+// Full screen table of the calibration results
 public partial class ResultsPage : Control
 {
     public Action Save, Close;
-    Button save, manual, close;
-    Label note;
+    public Action<string> SaveNamed; // manual results are saved under a name
+    Button save, close;
+    bool manual;
+    Control naming;
+    LineEdit profile;
+    Button confirm, cancel;
+    Label title, note;
     Label summary; // per speed
     GridContainer grid;
     ScrollContainer scroll;
@@ -43,7 +48,7 @@ public partial class ResultsPage : Control
         column.AddThemeConstantOverride("separation", 20);
         AddChild(column);
 
-        column.AddChild(Text("Focus reliability test results", 34, HorizontalAlignment.Center));
+        column.AddChild(title = Text("", 34, HorizontalAlignment.Center));
         note = Text("", 18, HorizontalAlignment.Center);
         note.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         column.AddChild(note);
@@ -66,11 +71,76 @@ public partial class ResultsPage : Control
             buttons.AddChild(button);
             return button;
         }
-        save = Add("Save calibration", () => Save?.Invoke());
-        manual = Add("Save manual calibration", null);
-        manual.Disabled = true; // to come
+        save = Add("Save calibration", OnSave);
         close = Add("Close", () => Close?.Invoke());
+        BuildNaming();
         Hide();
+    }
+
+    // asks for the name of a manual profile, over the table
+    void BuildNaming()
+    {
+        var centre = new CenterContainer();
+        centre.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        var panel = new PanelContainer();
+        var box = new StyleBoxFlat { BgColor = new Color(0.16f, 0.16f, 0.16f) };
+        box.SetCornerRadiusAll(10);
+        box.SetContentMarginAll(20);
+        panel.AddThemeStyleboxOverride("panel", box);
+        centre.AddChild(panel);
+        var column = new VBoxContainer();
+        column.AddThemeConstantOverride("separation", 16);
+        panel.AddChild(column);
+        column.AddChild(Text("Name of the calibration profile", 24, HorizontalAlignment.Center));
+        profile = new LineEdit { MaxLength = 32, CustomMinimumSize = new Vector2(520, 0) };
+        profile.AddThemeFontSizeOverride("font_size", 24);
+        profile.TextSubmitted += _ => Confirm();
+        profile.GuiInput += e =>
+        {
+            if (e is InputEventKey { Pressed: true, Keycode: Key.Escape }) { profile.AcceptEvent(); Cancel(); }
+        };
+        column.AddChild(profile);
+        var buttons = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+        buttons.AddThemeConstantOverride("separation", 24);
+        column.AddChild(buttons);
+        Button Add(string text, Action pressed)
+        {
+            var button = new Button { Text = text, FocusMode = FocusModeEnum.None };
+            DialogButtons.Outline(button, Colors.White);
+            button.Pressed += pressed;
+            buttons.AddChild(button);
+            return button;
+        }
+        confirm = Add("Save", Confirm);
+        cancel = Add("Cancel", Cancel);
+        naming = centre;
+        naming.Hide();
+        AddChild(naming);
+    }
+
+    void OnSave()
+    {
+        if (!manual) { Save?.Invoke(); return; }
+        profile.Text = DateTime.Now.ToString("yyyy-MM-dd HH.mm");
+        naming.Show();
+        profile.GrabFocus();
+        profile.SelectAll(); // typing replaces the suggestion
+        // the Steam Deck has no keyboard of its own
+        if (OS.GetEnvironment("SteamDeck") == "1") OS.ShellOpen("steam://open/keyboard");
+    }
+
+    void Confirm()
+    {
+        var name = profile.Text.Trim();
+        if (!naming.Visible || name == "") return;
+        Cancel();
+        SaveNamed?.Invoke(name);
+    }
+
+    void Cancel()
+    {
+        profile.ReleaseFocus();
+        naming.Hide();
     }
 
     static Label Text(string text, int size, HorizontalAlignment align, bool header = false)
@@ -91,21 +161,23 @@ public partial class ResultsPage : Control
     }
 
     // running: text for a cell that is being tested right now, else null
-    public static void FillTable(GridContainer table, IReadOnlyList<TestRow> rows, Func<int, int, string> running = null)
+    public static void FillTable(GridContainer table, IReadOnlyList<TestRow> rows, Func<int, int, string> running = null,
+        string[] columns = null)
     {
+        var heads = columns ?? Array.ConvertAll(Camera.Pauses, p => p < 0 ? "none" : $"{p}");
         int gap = table.GetThemeConstant("v_separation");
         int size = gap <= 1 ? 14 : 18; // compact or not
         foreach (var child in table.GetChildren()) { table.RemoveChild(child); child.QueueFree(); }
-        table.AddChild(Text("Test / pause (ms)", size, HorizontalAlignment.Left, true));
-        foreach (int pause in Camera.Pauses)
-            table.AddChild(Text(pause < 0 ? "none" : $"{pause}", size, HorizontalAlignment.Center, true));
+        table.Columns = 1 + heads.Length;
+        table.AddChild(Text(columns == null ? "Test / pause (ms)" : "Test / speed", size, HorizontalAlignment.Left, true));
+        foreach (var head in heads) table.AddChild(Text(head, size, HorizontalAlignment.Center, true));
         for (int r = 0; r < rows.Count; r++)
         {
             var row = rows[r];
             if (row.Gap) // the focus test is set apart: its columns are focus points, not pauses
                 for (int i = 0; i < table.Columns; i++) table.AddChild(new Control { CustomMinimumSize = new Vector2(0, 15 - gap) });
             table.AddChild(Text(row.Name, size, HorizontalAlignment.Left));
-            for (int i = 0; i < Camera.Pauses.Length; i++)
+            for (int i = 0; i < heads.Length; i++)
             {
                 var cell = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center, CustomMinimumSize = new Vector2(50, 0) };
                 var grade = row.Grades[i];
@@ -130,27 +202,47 @@ public partial class ResultsPage : Control
 
     public void Fill(TestResults results, Bindings binds)
     {
+        manual = results.Kind == "manual";
+        title.Text = manual ? "Manual calibration results" : "Calibration results";
         static string PauseText(int? p) => p switch { null => "none passed", -1 => "no pause", int ms => $"{ms} ms" };
-        summary.Text = string.Join("\n", results.Speeds.Select(speed =>
-            $"Speed {speed.Step}.  Shortest pause: {PauseText(speed.Pause)}.  Backlash: {speed.Backlash} steps."
-            + (speed.FocusPause is int used ? $"  Focus test: {PauseText(used)}." : "")));
-        FillTable(grid, Camera.TableRows(results));
+        if (manual)
+        {
+            summary.Text = "";
+            FillTable(grid, Camera.ManualRows(results), null, Camera.ManualColumns(results));
+        }
+        else
+        {
+            summary.Text = string.Join("\n", results.Speeds.Select(speed =>
+                $"Speed {speed.Step}.  Shortest pause: {PauseText(speed.Pause)}.  Backlash: {speed.Backlash} steps."
+                + (speed.FocusPause is int used ? $"  Focus test: {PauseText(used)}." : "")));
+            FillTable(grid, Camera.TableRows(results));
+        }
         scroll.ScrollVertical = 0;
-        note.Text = $"{results.Model}, {results.Lens}.  Numbers are moves of 40 steps: worst error for walks, spread for the rest.  Focus test columns are points 1-5."
+        note.Text = $"{results.Model}, {results.Lens}.  Numbers are moves of 40 steps: worst error for walks, spread for the rest."
+            + (manual ? "" : "  Focus test columns are points 1-5.")
             + (results.Stopped == "" ? "" : $"\nStopped early: {results.Stopped}") + $"\nLog: {results.Log}";
-        // only a finished test in which some walk did not fail is worth keeping
-        save.Disabled = results.Stopped != "" || !results.Speeds.Any(s => Camera.Walked(s)
-            && s.Rows[2].Grades.Zip(s.Rows[3].Grades).Any(g => g.First is Grade.Pass or Grade.Warn
-                && g.Second is Grade.Pass or Grade.Warn));
+        // manual: pass or fail, it can be kept. Automatic: only a finished test in which some walk did not fail
+        save.Disabled = manual ? !results.Speeds.Any(Camera.Tried)
+            : results.Stopped != "" || !results.Speeds.Any(s => Camera.Walked(s)
+                && s.Rows[2].Grades.Zip(s.Rows[3].Grades).Any(g => g.First is Grade.Pass or Grade.Warn
+                    && g.Second is Grade.Pass or Grade.Warn));
+        naming.Hide();
         DialogButtons.SetIcon(save, binds.Pad["shoot"]);
-        DialogButtons.SetIcon(manual, binds.Pad["auto"]);
         DialogButtons.SetIcon(close, binds.Pad["center"]);
+        DialogButtons.SetIcon(confirm, binds.Pad["shoot"]);
+        DialogButtons.SetIcon(cancel, binds.Pad["center"]);
         Show();
     }
 
     public void Handle(string a)
     {
-        if (a == "shoot" && !save.Disabled) Save?.Invoke();
+        if (naming.Visible)
+        {
+            if (a == "shoot") Confirm();
+            if (a == "center") Cancel();
+            return;
+        }
+        if (a == "shoot" && !save.Disabled) OnSave();
         if (a == "center") Close?.Invoke();
     }
 }

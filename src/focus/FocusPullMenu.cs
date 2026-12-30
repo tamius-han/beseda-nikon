@@ -300,7 +300,7 @@ public partial class FocusMarks
             else
             {
                 grades = FocusPull.Check(distance, mark.TransitMs, mark.Ease, speeds);
-                note = speeds.Length == 0 ? "No walk test data: run the focus reliability test and save it."
+                note = speeds.Length == 0 ? "No walk test data: run a calibration and save it."
                     : "Symbols: 30 fps, 60 fps.";
             }
             int size = Side.Theme.DefaultFontSize;

@@ -9,7 +9,7 @@ public partial class Camera
 {
     // ---- manual mode: positions are steps from the near limit ----
 
-    const int MeasureStep = 40; // measuring and zooming to a point move in these
+    public const int MeasureStep = 40; // measuring and zooming to a point move in these
     public volatile bool FromLast; // zoom from where the lens is, not from the near limit
     public volatile int Measured = -1; // result of MeasurePosition
 

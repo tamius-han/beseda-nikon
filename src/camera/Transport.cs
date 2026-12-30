@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -97,21 +98,38 @@ public class WiFi : ITransport
     readonly TcpClient cmd, evt;
     uint tid;
 
-    public WiFi(string host)
+    // connected: a connection to the camera that is open already, to be used as it is
+    public WiFi(string host, TcpClient connected = null)
     {
-        cmd = Open(host);
-        Send(cmd, 1, Guid, Encoding.Unicode.GetBytes("Z50 Remote\0"), Bytes.U32(0x10000));
-        var (kind, body) = Receive(cmd);
-        if (kind != 2) throw new IOException("Camera rejected the connection (not paired?)");
-        evt = Open(host);
-        Send(evt, 3, body[..4]);
-        Receive(evt);
+        try
+        {
+            cmd = connected ?? Open(host, 5000);
+            Send(cmd, 1, Guid, Encoding.Unicode.GetBytes("Z50 Remote\0"), Bytes.U32(0x10000));
+            var (kind, body) = Receive(cmd);
+            if (kind != 2) throw new IOException("Camera rejected the connection (not paired?)");
+            evt = Open(host, 5000);
+            Send(evt, 3, body[..4]);
+            Receive(evt);
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
     }
 
-    static TcpClient Open(string host)
+    static TcpClient Open(string host, int timeoutMs)
     {
         var c = new TcpClient { ReceiveTimeout = 10000 };
-        c.Connect(host, 15740);
+        try
+        {
+            if (!c.ConnectAsync(host, 15740).Wait(timeoutMs)) throw new IOException($"no answer from {host}");
+        }
+        catch
+        {
+            c.Dispose();
+            throw;
+        }
         return c;
     }
 
@@ -149,19 +167,45 @@ public class WiFi : ITransport
 
     public void Dispose() { cmd?.Dispose(); evt?.Dispose(); }
 
-    public static IEnumerable<string> Scan()
+    // Find the camera and connect to it. The camera takes a connection that is closed
+    // without a greeting for a failed one and switches its Wi-Fi off, so no connection
+    // is ever made just to see whether something is there.
+    public static WiFi Find()
     {
-        using var probe = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-        probe.Connect("192.0.2.1", 9);
-        var ip = ((IPEndPoint)probe.LocalEndPoint).Address.ToString();
-        var prefix = ip[..ip.LastIndexOf('.')];
-        var tasks = Enumerable.Range(1, 254).Select(async n =>
+        var networks = NetworkInterface.GetAllNetworkInterfaces()
+            .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+            .Select(n => n.GetIPProperties()).ToList();
+        static bool V4(IPAddress a) => a.AddressFamily == AddressFamily.InterNetwork && !a.Equals(IPAddress.Any);
+        string error = "No camera found on the network";
+
+        // on the camera's own Wi-Fi the camera is the router
+        foreach (var gateway in networks.SelectMany(n => n.GatewayAddresses).Select(g => g.Address).Where(V4).Distinct())
         {
-            using var c = new TcpClient();
-            var host = $"{prefix}.{n}";
-            try { await c.ConnectAsync(host, 15740).WaitAsync(TimeSpan.FromMilliseconds(600)); return host; }
-            catch { return null; }
+            TcpClient c;
+            try { c = Open(gateway.ToString(), 1500); }
+            catch { continue; } // an ordinary router
+            try { return new WiFi(gateway.ToString(), c); }
+            catch (Exception e) { error = $"{gateway}: {e.Message}"; }
+        }
+
+        // else the camera is another machine on the same network
+        var hosts = networks.SelectMany(n => n.UnicastAddresses).Select(u => u.Address).Where(V4)
+            .Select(a => a.ToString()).Select(a => a[..a.LastIndexOf('.')]).Distinct()
+            .SelectMany(prefix => Enumerable.Range(1, 254).Select(n => $"{prefix}.{n}"));
+        var tries = hosts.Select(async host =>
+        {
+            var c = new TcpClient { ReceiveTimeout = 10000 };
+            try { await c.ConnectAsync(host, 15740).WaitAsync(TimeSpan.FromMilliseconds(600)); return (host, c); }
+            catch { c.Dispose(); return (host, null); }
         }).ToArray();
-        return Task.WhenAll(tasks).Result.Where(x => x != null);
+        WiFi found = null;
+        foreach (var (host, c) in Task.WhenAll(tries).Result)
+        {
+            if (c == null) continue;
+            if (found != null) { c.Dispose(); continue; }
+            try { found = new WiFi(host, c); }
+            catch (Exception e) { error = $"{host}: {e.Message}"; }
+        }
+        return found ?? throw new IOException(error);
     }
 }

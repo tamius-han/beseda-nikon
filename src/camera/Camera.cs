@@ -71,19 +71,19 @@ public partial class Camera
     ITransport Connect()
     {
         if (mode is not ("auto" or "usb" or "scan")) return new WiFi(mode);
-        string error = "No camera found on the network";
         if (mode != "scan")
         {
+            // Wi-Fi is the next thing to try; if that fails too, say what was wrong with USB
             try { return new Usb(); }
-            catch (Exception e) when (mode == "auto") { error = e.Message; }
+            catch (Exception usb) when (mode == "auto")
+            {
+                Status = "Looking on the network...";
+                try { return WiFi.Find(); }
+                catch (IOException wifi) { throw new IOException($"{usb.Message}; {wifi.Message}"); }
+            }
         }
-        Status = "Scanning network...";
-        foreach (var host in WiFi.Scan())
-        {
-            try { return new WiFi(host); }
-            catch (Exception e) { error = $"{host}: {e.Message}"; }
-        }
-        throw new IOException(error);
+        Status = "Looking on the network...";
+        return WiFi.Find();
     }
 
     void Run()
@@ -205,6 +205,8 @@ public partial class Camera
         else if (name == "range") MeasureRange();
         else if (name == "measure") MeasurePosition(a[0] == 1);
         else if (name == "reliability") ReliabilityTest((int)a[0], a[1] == 1, a[2..]);
+        else if (name == "manual_calibration") ManualCalibration(a);
+        else if (name == "step_test") StepTest();
         else if (name == "reload_calibration") calibrationFor = null;
         else if (name == "recall") Recall(a);
         else if (name == "distances") MeasureDistances(a);
@@ -402,9 +404,11 @@ public partial class Camera
     int endReached; // direction of the limit the last move ran into, 0 = none
 
     // Sent back to back, moves travel less than asked and counts do not repeat.
-    // 200 ms after each is known to work; the reliability test finds how little is enough.
+    // 200 ms after each is known to work; calibration finds how little is enough.
     const int SettlePause = 200;
     int pauseAfterMove = SettlePause; // from the calibration; -1 = no pause
+
+    int pollMs = 20; // how often to ask whether a move is done; replay asks more often
 
     bool Drive(int by)
     {
@@ -421,11 +425,11 @@ public partial class Camera
         }
         int polls = 0;
         bool finished = rc != 0x2001;
-        for (; polls < 500 && !finished; polls++)
+        for (; polls < 10_000 / pollMs && !finished; polls++)
         {
             var state = io.Transact(0x90C8, []).code;
             if (state != 0x2019) { rc = state; finished = true; }
-            else Thread.Sleep(20);
+            else Thread.Sleep(pollMs);
         }
         if (!finished) rc = 0x2019; // still moving: not a completed move
         trace?.Add($"{phase},{by},0x{rc:X4},{clock.ElapsedMilliseconds},{polls},{(rc == 0xA00C && leavingLimit ? 1 : 0)},{pauseAfterMove}");

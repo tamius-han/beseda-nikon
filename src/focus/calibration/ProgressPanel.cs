@@ -1,7 +1,7 @@
 using Godot;
 using System;
 
-// Shown while the focus reliability test runs
+// Shown while calibration runs
 public partial class ProgressPanel : CenterContainer
 {
     public Func<TestProgress> Source;
@@ -53,7 +53,7 @@ public partial class ProgressPanel : CenterContainer
             column.AddChild(label);
             return label;
         }
-        var title = Line(22, "Focus reliability test");
+        var title = Line(22, "Calibration");
         // in the title's line, so that the window gets no taller
         close = new Button { Text = "Close", FocusMode = FocusModeEnum.None, MouseDefaultCursorShape = CursorShape.PointingHand };
         var flat = new StyleBoxEmpty();
@@ -114,7 +114,7 @@ public partial class ProgressPanel : CenterContainer
         {
             shown = p;
             ResultsPage.FillTable(table, p?.Rows ?? EmptyRows(), p == null ? null : (r, i) =>
-                i == p.Column && Array.IndexOf(p.Running, r) >= 0 ? $"{p.Run}/{p.Reps}" : null);
+                i == p.Column && Array.IndexOf(p.Running, r) >= 0 ? $"{p.Run}/{p.Reps}" : null, p?.Columns);
         }
         if (p == null) { times.Text = ""; return; }
         long now = System.Environment.TickCount64, left = p.Left - (now - p.At);
