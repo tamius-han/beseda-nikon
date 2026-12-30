@@ -9,7 +9,8 @@ public partial class Menu : PanelContainer
 	Camera cam;
 	public Camera Cam { set => cam = value; }
 	[Export] public StyleBox Normal, Selected; // row backgrounds
-	readonly PanelContainer[] lines = new PanelContainer[8];
+	readonly PanelContainer[] lines = new PanelContainer[9];
+	public Action OpenSettings;
 	readonly Label[] values = new Label[7];
 	Label modeTitle;
 	CheckButton reset;
@@ -39,6 +40,9 @@ public partial class Menu : PanelContainer
 			config.SetValue("ui", "reset_zoom", on);
 			config.Save("user://settings.cfg");
 		};
+		lines[8] = new PanelContainer();
+		lines[8].AddChild(new Label { Text = "All settings..." });
+		lines[7].GetParent().AddChild(lines[8]);
 		picker = ValuePicker.Create(this, GetThemeStylebox("panel"), Normal, Selected);
 		for (int i = 0; i < lines.Length; i++)
 		{
@@ -48,7 +52,7 @@ public partial class Menu : PanelContainer
 			{
 				if (e is InputEventMouseMotion && (row != index || !picker.IsOpen)
 					|| e is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left })
-					OpenValues(index);
+					{ OpenValues(index); if (index == 8 && e is InputEventMouseButton) OpenSettings(); }
 			};
 		}
 		// the switch covers the last row, so it needs its own
@@ -66,6 +70,7 @@ public partial class Menu : PanelContainer
 	public void Accept()
 	{
 		if (picker.IsOpen) picker.Confirm();
+		else if (row == 8) OpenSettings();
 		else if (row == Rows.Length) reset.ButtonPressed = !reset.ButtonPressed;
 		else OpenValues(row);
 	}
@@ -145,6 +150,7 @@ public partial class Menu : PanelContainer
 
 	void Change(int by)
 	{
+		if (row == 8) return;
 		if (row == Rows.Length) { reset.ButtonPressed = by > 0; return; }
 		var code = Code(row);
 		if (!cam.Editable(code)) return;

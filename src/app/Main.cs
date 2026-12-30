@@ -25,6 +25,8 @@ public partial class Main : Node2D
     Vector2 pictureSize = new(1200, 800);
     Histogram histogram;
     PlayOverlay playing;
+    Button stop; // under the progress message, while a job can be stopped
+    SettingsMenu settings;
     RecordOverlay recording;
     ShaderMaterial zebra;
     readonly Bindings binds = new();
@@ -112,9 +114,21 @@ public partial class Main : Node2D
         GetNode("UI").MoveChild(playing, dialog.GetIndex()); // under the dialogs
         GetNode("UI").AddChild(recording = new RecordOverlay());
         GetNode("UI").MoveChild(recording, dialog.GetIndex());
+        GetNode("UI").AddChild(settings = SettingsMenu.Create(cam));
+        settings.Theme = side.Theme;
+        settings.Apply();
+        menu.OpenSettings = () => { menu.Toggle(); settings.Open(); };
+        stop = new Button { Text = "Stop", FocusMode = Control.FocusModeEnum.None, Visible = false };
+        DialogButtons.Outline(stop, Colors.White);
+        stop.AddThemeFontSizeOverride("font_size", 22);
+        stop.AddThemeConstantOverride("icon_max_width", 32);
+        stop.Pressed += () => cam.CancelStack = true;
+        GetNode("UI").AddChild(stop);
+        GetNode("UI").MoveChild(stop, dialog.GetIndex());
         view.Material = zebra = new ShaderMaterial { Shader = GD.Load<Shader>("res://src/overlays/zebra.gdshader") };
         ApplySettings();
         gallery = new Gallery();
+        gallery.Hint = action => DialogButtons.UsingPad ? DialogButtons.Picture(gallery, binds.Pad[action]) : null;
         gallery.Init(cam);
         GetNode("UI").AddChild(gallery);
         GetNode("UI").MoveChild(gallery, dialog.GetIndex()); // over the live view UI, under the dialogs
@@ -150,6 +164,7 @@ public partial class Main : Node2D
 
     public override void _UnhandledInput(InputEvent e)
     {
+        if (settings.Visible) return;
         DialogButtons.Track(e);
         DetectDesktopMode(e);
         if (gallery.Visible && e is InputEventJoypadMotion { Axis: JoyAxis.LeftX } motion)
@@ -566,6 +581,17 @@ public partial class Main : Node2D
         hud.Visible = text != "" && !(testing && stacking && cam.Status == "");
         hud.Size = Vector2.Zero; // shrink to the text
         hud.Position = new Vector2((GetViewportRect().Size.X - hud.Size.X) / 2, marks.Visible || testing ? GetViewportRect().Size.Y - 170 : 80);
+        stop.Visible = stacking && !testing && !gallery.Visible && !dialog.Visible;
+        if (stop.Visible)
+        {
+            DialogButtons.SetIcon(stop, binds.Pad["center"]);
+            stop.Text = DialogButtons.UsingPad ? "Stop" : "Stop (C)";
+            stop.Size = Vector2.Zero;
+            // inside the replay panel, else centred under the message
+            var at = playing.Visible ? playing.StopAt
+                : new Vector2(GetViewportRect().Size.X / 2, hud.Visible ? hud.Position.Y + hud.Size.Y + 8 : GetViewportRect().Size.Y - 120);
+            stop.Position = at - new Vector2(stop.Size.X / 2, 0);
+        }
         if (Input.IsKeyPressed(Key.F9) && !dumpHeld) cam.Commands.Enqueue(("dump", []));
         dumpHeld = Input.IsKeyPressed(Key.F9);
     }
@@ -642,6 +668,7 @@ public partial class Main : Node2D
 
     public override void _Process(double delta)
     {
+        if (settings.Visible) return;
         CheckView();
         cam.WantPinpoint = testing || (!ManualFocus && (marks.Visible || stacking || side.InAutomation));
         if (gallery.Visible)
