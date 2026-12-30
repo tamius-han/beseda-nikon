@@ -183,6 +183,8 @@ public partial class Camera
             LensPosition = -1; Goal = -1; heading = 0; io.Transact(0x90C1, []); Ready();
         }
         else if (name == "shoot") Shutter();
+        else if (name == "settings_read") ReadSettings(a);
+        else if (name == "image_size") WriteImageSize((int)a[0]);
         else if (name == "zoom") // a[0] = level, 0 = whole frame
         {
             var widths = ZoomWidths;

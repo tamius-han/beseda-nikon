@@ -29,7 +29,7 @@ public partial class Camera
         // if the switch position is unknown, just try: photo mode refuses to record
         if (videoSwitch != 0 && StartRecording(quiet: videoSwitch < 0)) return;
         if (videoSwitch == 1) return;
-        io.Transact(0x9207, [0xFFFFFFFF, 0]);
+        io.Transact(0x9207, [0xFFFFFFFF, RecordTo == 1 ? 1u : 0u]);
         Ready();
     }
 
@@ -103,6 +103,7 @@ public partial class Camera
             for (int i = 0, at = 2; i < BitConverter.ToUInt16(d) && at + 6 <= d.Length; i++, at += 6)
                 switch (BitConverter.ToUInt16(d, at))
                 {
+                    case 0x4002 or 0xC101: Download(BitConverter.ToUInt32(d, at + 2)); break; // new photo
                     case 0xC10A: Seen(true, now); break;                                // started
                     case 0xC108: Seen(false, now); break;                               // complete
                     case 0xC105: Seen(false, now, "recording was interrupted"); break;
