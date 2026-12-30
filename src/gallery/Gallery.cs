@@ -1,3 +1,4 @@
+using System.Linq;
 using Godot;
 using System;
 using System.Collections.Generic;
@@ -271,15 +272,16 @@ public partial class Gallery : Control
             DrawRect(new Rect2(0, Size.Y - 40, Size.X, 40), new Color(0, 0, 0, 0.6f));
             var state = cam.Status != "" ? cam.Status : failed ? "could not load the full picture"
                 : full != null ? $"{zoom:0.#}x" : decoding != null || browse.Full != null ? "opening..." : $"loading {browse.Percent}%";
-            Text(new Vector2(12, Size.Y - 12), $"{viewing.Photo.Name}   {When(viewing.Photo.Date)}   {state}     X delete   Y save   B {(zoom > 1 ? "unzoom" : "back")}");
+            Text(new Vector2(12, Size.Y - 12), $"{viewing.Photo.Name}   {When(viewing.Photo.Date)}   {state}  ");
+            Hints(Size.Y - 12, ("auto", "X", "delete"), ("rotate", "R", "save"), ("center", "C", zoom > 1 ? "unzoom" : "back"));
             DrawJobs();
             return;
         }
 
         Text(new Vector2(Gap, 36), cells.Count == 0 ? "Gallery" : $"Gallery   {selected + 1}/{cells.Count}{(browse.Done ? "" : "+")}");
         var problem = cam.Status != "" ? cam.Status : browse.Error;
-        if (problem == "") problem = "X delete   Y save";
-        Text(new Vector2(0, 36), problem, Size.X - Gap, HorizontalAlignment.Right);
+        if (problem == "") Hints(36, ("auto", "X", "delete"), ("rotate", "R", "save"));
+        else Text(new Vector2(0, 36), problem, Size.X - Gap, HorizontalAlignment.Right);
         if (cells.Count == 0) Notice(browse.Done ? "No photos on the card" : "Loading...");
         int columns = Columns;
         float w = CellWidth, h = CellHeight;
@@ -297,6 +299,24 @@ public partial class Gallery : Control
             if (i == selected) DrawRect(new Rect2(at, new Vector2(w, h)), new Color(0.4f, 0.7f, 1), false, 5);
         }
         DrawJobs();
+    }
+
+    public Func<string, Texture2D> Hint; // the button picture for an action, null for keyboards
+
+    // button hints, against the right edge
+    void Hints(float baseline, params (string Action, string Key, string Label)[] hints)
+    {
+        var font = GetThemeDefaultFont();
+        float x = Size.X - Gap;
+        foreach (var (action, key, label) in hints.Reverse())
+        {
+            var icon = Hint?.Invoke(action);
+            var text = icon == null ? $"{key} {label}" : label;
+            x -= font.GetStringSize(text, fontSize: 24).X;
+            DrawString(font, new Vector2(x, baseline), text, fontSize: 24);
+            if (icon != null) DrawTextureRect(icon, new Rect2(x -= 36, baseline - 24, 32, 32), false);
+            x -= 24;
+        }
     }
 
     // progress or the latest result, in a strip above the bottom bar

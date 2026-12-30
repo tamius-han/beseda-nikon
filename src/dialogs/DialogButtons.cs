@@ -27,7 +27,7 @@ public static class DialogButtons
     public static void SetIcon(Button button, int code) => button.Icon = UsingPad ? Picture(button, code) : null;
 
     // cut out of the addon's sheet for the connected kind of controller
-    static Texture2D Picture(Node from, int code)
+    public static Texture2D Picture(Node from, int code)
     {
         var manager = from.GetNode("/root/button_prompts_manager");
         var pads = Input.GetConnectedJoypads();
