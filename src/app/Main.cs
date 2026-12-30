@@ -114,7 +114,7 @@ public partial class Main : Node2D
         GetNode("UI").MoveChild(playing, dialog.GetIndex()); // under the dialogs
         GetNode("UI").AddChild(recording = new RecordOverlay());
         GetNode("UI").MoveChild(recording, dialog.GetIndex());
-        GetNode("UI").AddChild(settings = SettingsMenu.Create(cam));
+        GetNode("UI").AddChild(settings = SettingsMenu.Create(cam, binds));
         settings.Theme = side.Theme;
         settings.Apply();
         menu.OpenSettings = () => { menu.Toggle(); settings.Open(); };

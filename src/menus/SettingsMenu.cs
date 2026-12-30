@@ -42,12 +42,14 @@ public partial class SettingsMenu : Control
     int tab, at;                 // open tab and chosen row
     double wait, repeat;
     Vector2I held;               // direction being held
-    int buttons = -1;            // A, B, L1, R1 held last frame; -1 = just looking
+    bool fresh = true;           // whatever is held now opened the menu
+    Bindings binds;
+    readonly Dictionary<string, ulong> last = new(); // when each command last came
     readonly List<(TextureRect icon, Label label, int pad, string key)> hints = new();
 
-    public static SettingsMenu Create(Camera cam)
+    public static SettingsMenu Create(Camera cam, Bindings binds)
     {
-        var m = new SettingsMenu { cam = cam, Visible = false };
+        var m = new SettingsMenu { cam = cam, binds = binds, Visible = false };
         m.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         var back = new ColorRect { Color = new Color(0.08f, 0.08f, 0.08f) };
         back.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
@@ -124,7 +126,9 @@ public partial class SettingsMenu : Control
         var codes = Tabs.SelectMany(t => t.Rows).Select(r => (uint)r.Code).Where(c => c >= 0x5004).Concat(new uint[] { 0xD017, 0xD018, 0xD019, 0xD01A, 0xD01B, 0xD01C, 0xD01D, 0xD15E });
         cam.Commands.Enqueue(("settings_read", codes.ToArray()));
         Show();
-        buttons = -1;
+        fresh = true;
+        // further copies of the press that opened the menu are not a new one
+        last["accept"] = Time.GetTicksMsec();
         ShowHints();
         ShowTab(tab);
     }
@@ -253,35 +257,20 @@ public partial class SettingsMenu : Control
     public override void _Process(double delta)
     {
         if (!Visible) return;
-        if (picker.Visible) { buttons = -1; return; }
+        if (picker.Visible) { fresh = true; return; }
         if ((wait -= delta) <= 0)
         {
             wait = 0.2;
             Refresh();
         }
-        var pads = Input.GetConnectedJoypads();
-        bool Down(Key key, JoyButton b) => Input.IsKeyPressed(key) || pads.Any(d => Input.IsJoyButtonPressed(d, b));
-        int now = (Down(Key.Enter, JoyButton.A) || Input.IsKeyPressed(Key.Space) ? 1 : 0) | (Down(Key.Escape, JoyButton.B) ? 2 : 0)
-            | (Down(Key.Pageup, JoyButton.LeftShoulder) ? 4 : 0) | (Down(Key.Pagedown, JoyButton.RightShoulder) ? 8 : 0);
         var dir = Direction();
-        // whatever opened the menu is still held on the first frame: only take note
-        if (buttons < 0) { (buttons, held, repeat) = (now, dir, double.MaxValue); return; }
-        int pressed = now & ~buttons;
-        buttons = now;
+        if (fresh) { (fresh, held, repeat) = (false, dir, double.MaxValue); return; }
         if (list.IsOpen)
         {
             // follow the camera, and sit beside the middle of the screen, level with the row
             if (Options(shown[at].row) is { } options) list.Sync(options);
             else list.Close();
             list.Beside(new Rect2(0, 0, Size.X * 0.55f, Size.Y), shown[at].button.GlobalPosition.Y);
-        }
-        if ((pressed & 2) != 0) { if (list.IsOpen) list.Close(); else Hide(); return; }
-        if ((pressed & 4) != 0) ShowTab(tab - 1);
-        if ((pressed & 8) != 0) ShowTab(tab + 1);
-        if ((pressed & 1) != 0)
-        {
-            if (list.IsOpen) { list.Confirm(); Refresh(); }
-            else Activate(shown[at].row);
         }
 
         // one step per push; repeats only once held for half a second
@@ -303,7 +292,35 @@ public partial class SettingsMenu : Control
         Refresh();
     }
 
-    // everything is read in _Process: keep Godot's own focus moves and the app out of it
+    // Buttons are taken from the press itself, like in the rest of the app: a short tap
+    // is not missed, a press reported twice counts once, and rebound buttons work
+    string Command(InputEvent e)
+    {
+        int pad = binds.PadCode(e), key = Bindings.KeyCode(e);
+        if (pad < 0 && key < 0) return null;
+        var action = binds.Action(pad, key);
+        var command = key == (int)Key.Escape || pad == (int)JoyButton.B || action == "center" ? "back"
+            : key is (int)Key.Enter or (int)Key.KpEnter || pad == (int)JoyButton.A || action == "shoot" ? "accept"
+            : key == (int)Key.Pageup || pad == (int)JoyButton.LeftShoulder ? "previous"
+            : key == (int)Key.Pagedown || pad == (int)JoyButton.RightShoulder ? "next" : null;
+        GD.Print($"settings: {e.AsText()} -> {command}");
+        return command;
+    }
+
+    void Press(string command)
+    {
+        ulong now = Time.GetTicksMsec();
+        bool again = last.TryGetValue(command, out var before) && now - before < 200;
+        last[command] = now;
+        if (again) return;
+        if (command == "back") { if (list.IsOpen) list.Close(); else Hide(); }
+        else if (command == "previous") ShowTab(tab - 1);
+        else if (command == "next") ShowTab(tab + 1);
+        else if (list.IsOpen) { list.Confirm(); Refresh(); }
+        else Activate(shown[at].row);
+    }
+
+    // keep Godot's own focus moves and the app out of it; directions are read in _Process
     public override void _Input(InputEvent e)
     {
         if (!Visible || picker.Visible || e is not (InputEventJoypadButton or InputEventJoypadMotion or InputEventKey)) return;
@@ -311,5 +328,6 @@ public partial class SettingsMenu : Control
         DialogButtons.Track(e);
         if (before != DialogButtons.UsingPad) ShowHints();
         GetViewport().SetInputAsHandled();
+        if (Command(e) is { } command) Press(command);
     }
 }
