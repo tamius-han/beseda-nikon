@@ -7,6 +7,7 @@ public partial class PlayOverlay : Control
     public string Letters = ""; // the positions in playing order
     public int TextSize = 26;
     public float Bottom = 24;   // space left under the panel
+    public Vector2 StopAt;     // where the stop button goes: centred, inside the panel
     PlayStage stage;
 
     public PlayOverlay()
@@ -33,7 +34,7 @@ public partial class PlayOverlay : Control
         if (stage == null) return;
         var font = ThemeDB.FallbackFont;
         int size = TextSize;
-        float pad = size * 0.5f, width = Math.Min(size * 22, Size.X - 24), height = size * 4.6f;
+        float pad = size * 0.5f, width = Math.Min(size * 22, Size.X - 24), height = size * 6.6f;
         var box = new Rect2((Size.X - width) / 2, Size.Y - Bottom - height, width, height);
         DrawRect(box, new Color(0.08f, 0.08f, 0.08f, 0.9f));
         float left = box.Position.X + pad, inner = width - 2 * pad, y = box.Position.Y + pad + size;
@@ -64,7 +65,6 @@ public partial class PlayOverlay : Control
             DrawString(font, new Vector2(at.Position.X, y + size * 0.7f + letter * 0.36f), $"{Letters[i]}",
                 HorizontalAlignment.Center, at.Size.X, letter, i < stage.Index ? Colors.Gray : Colors.White);
         }
-        DrawString(font, new Vector2(left, y + size), "B stops", HorizontalAlignment.Right, inner, (int)(size * 0.7f),
-            Letters.Length * cell < inner - size * 4 ? Colors.Gray : Colors.Transparent);
+        StopAt = new Vector2(box.GetCenter().X, box.End.Y - size * 2.4f);
     }
 }
