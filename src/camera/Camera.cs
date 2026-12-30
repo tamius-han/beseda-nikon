@@ -242,7 +242,7 @@ public partial class Camera
         {
             for (int i = 0; i < count && !CancelStack; i++)
             {
-                Message = $"exposure {i + 1}/{count}   (B stops)";
+                Message = $"exposure {i + 1}/{count}";
                 Write(prop, a[i + 3], size);
                 Do(0x9207, 0xFFFFFFFF, 0);
                 Shot = i + 1;
@@ -453,7 +453,7 @@ public partial class Camera
     // drive to the near limit, which is position 0
     void Home()
     {
-        Message = "finding the near limit...   (B stops)";
+        Message = "finding the near limit...";
         for (int i = 0; i < 10; i++)
         {
             if (CancelStack) throw new InvalidDataException("cancelled");
@@ -521,7 +521,7 @@ public partial class Camera
         {
             for (int i = 0; i < moves.Length && !CancelStack; i++)
             {
-                Message = $"photo {i + 1}/{moves.Length}   (B stops)";
+                Message = $"photo {i + 1}/{moves.Length}";
                 MoveTo((int)moves[i]);
                 Thread.Sleep(300); // let vibration settle
                 Do(0x9207, 0xFFFFFFFF, 0);

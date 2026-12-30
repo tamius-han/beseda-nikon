@@ -21,7 +21,7 @@ public partial class Camera
     {
         try
         {
-            Message = "measuring position ...   (B stops)";
+            Message = "measuring position ...";
             LensPosition = -1;
             int steps = Distance();
             LensPosition = 0;
@@ -49,7 +49,7 @@ public partial class Camera
     // from the near limit to the far one, where it leaves the lens
     void CountRange()
     {
-        Message = "measuring lens range...   (B stops)";
+        Message = "measuring lens range...";
         Home();
         int range = 0;
         while (Drive(MeasureStep)) { Step(); range += MeasureStep; if (range > 80_000) throw new InvalidDataException("lens did not report its limit"); }
@@ -144,7 +144,7 @@ public partial class Camera
             var result = new int[a.Length / 3];
             for (int i = 0; i < result.Length; i++)
             {
-                Message = $"measuring distance ... {i + 1}/{result.Length}   (B stops)";
+                Message = $"measuring distance ... {i + 1}/{result.Length}";
                 Step();
                 FocusOn(a[i * 3], a[i * 3 + 1], a[i * 3 + 2]);
                 result[i] = MeasureDistance();
@@ -235,7 +235,7 @@ public partial class Camera
                 var distance = new int[count];
                 for (int i = 0; i < count; i++)
                 {
-                    Message = $"measuring distance ... {i + 1}/{count}   (B stops)";
+                    Message = $"measuring distance ... {i + 1}/{count}";
                     FocusOn(spots[i].x, spots[i].y, spots[i].area);
                     distance[i] = MeasureDistance();
                 }
@@ -245,7 +245,7 @@ public partial class Camera
             var before = CardObjects();
             for (int i = 0; i < count; i++)
             {
-                Message = $"photo {i + 1}/{count}   (B stops)";
+                Message = $"photo {i + 1}/{count}";
                 Step();
                 FocusOn(spots[i].x, spots[i].y, spots[i].area);
                 Do(0x9207, 0xFFFFFFFF, 0);
