@@ -47,6 +47,16 @@ public partial class Camera
 	readonly string mode; // "auto", "usb", "scan" or an IP
 	readonly Thread thread;
 	ITransport io;
+	volatile Func<ITransport> source; // the device picked in the menu
+	volatile bool switching;
+
+	public void Use(Func<ITransport> open)
+	{
+		source = open;
+		switching = true;
+		Latest = null;
+		Status = "Connecting...";
+	}
 
 	public Camera(string mode)
 	{
@@ -71,6 +81,7 @@ public partial class Camera
 
 	ITransport Connect()
 	{
+		if (source is { } picked) return picked();
 		if (mode is not ("auto" or "usb" or "scan")) return new WiFi(mode);
 		if (mode != "scan")
 		{
@@ -91,6 +102,8 @@ public partial class Camera
 	{
 		while (running)
 		{
+			if (mode == "menu" && source == null) { Thread.Sleep(100); continue; }
+			switching = false;
 			try { Session(); }
 			catch (Exception e) { Latest = null; Status = e.Message + " - retrying"; Thread.Sleep(2000); }
 		}
@@ -125,7 +138,7 @@ public partial class Camera
 			if (Stacking) { Message = "connection lost"; StackFailed = true; Stacking = false; }
 			DropJobs(); // never resume a deletion on what may be another card
 			bool browsing = false; // live view is stopped meanwhile
-			while (running)
+			while (running && !switching)
 			{
 				while (Commands.TryDequeue(out var c)) { SyncFocusArea(); Execute(c.name, c.args); }
 				SyncFocusArea();

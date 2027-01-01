@@ -14,7 +14,7 @@ public partial class SideMenu : HBoxContainer
     public Bindings Binds;
     public Camera Cam; // for the lens profiles
     public readonly ConfigFile Config = new();
-    public Action Dump, Changed, OpenGallery, SetPositions, Generate, Shoot, Play, Bracket;
+    public Action Dump, Changed, OpenGallery, OpenDevices, SetPositions, Generate, Shoot, Play, Bracket;
     public Action<int, bool> TestFocus; // repetitions, try every pause
     public Action StepTest;
     public Action<int[]> ManualTest;    // pause after each move for every speed, fastest first
@@ -37,7 +37,7 @@ public partial class SideMenu : HBoxContainer
 
     // rows that only do something: A (or a click) runs them, pressing right does not
     static readonly HashSet<string> Actions = new()
-        { "Set positions", "Generate focus stack", "Shoot all positions", "Play", "Shoot", "Brightest", "Darkest", "Log camera values", "Gallery",
+        { "Set positions", "Generate focus stack", "Shoot all positions", "Play", "Shoot", "Brightest", "Darkest", "Log camera values", "Gallery", "Devices",
           "Short", "Full", "Fullest" };
     bool IsAction(Page page) => Actions.Contains(page.Items[page.Row].Name);
 
@@ -237,6 +237,7 @@ public partial class SideMenu : HBoxContainer
                 { Values = () => Named("mirror", Get("mirror", 0), mirrors) });
             foreach (var p in new[] { "Overlays", "Multiple exposure", "Focus automation" }) items.Add(Link(p));
             items.Add(new("Gallery", () => "", d => { if (d > 0) OpenGallery?.Invoke(); }));
+            items.Add(new("Devices", () => "", d => { if (d > 0) OpenDevices?.Invoke(); }));
         }
         else if (page == "Overlays")
         {

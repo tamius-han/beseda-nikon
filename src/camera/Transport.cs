@@ -34,6 +34,12 @@ public class Usb : ITransport
     [DllImport(Lib)] static extern int libusb_claim_interface(IntPtr h, int n);
     [DllImport(Lib)] static extern int libusb_bulk_transfer(IntPtr h, byte ep, byte[] data, int len, out int done, uint ms);
     [DllImport(Lib)] static extern void libusb_close(IntPtr h);
+    [DllImport(Lib)] static extern nint libusb_get_device_list(IntPtr ctx, out IntPtr list);
+    [DllImport(Lib)] static extern void libusb_free_device_list(IntPtr list, int unref);
+    [DllImport(Lib)] static extern int libusb_get_device_descriptor(IntPtr dev, byte[] descriptor);
+    [DllImport(Lib)] static extern byte libusb_get_bus_number(IntPtr dev);
+    [DllImport(Lib)] static extern byte libusb_get_device_address(IntPtr dev);
+    [DllImport(Lib)] static extern int libusb_open(IntPtr dev, out IntPtr h);
 
     static Usb() => NativeLibrary.SetDllImportResolver(typeof(Usb).Assembly, (name, asm, path) =>
         name == Lib && OperatingSystem.IsLinux() ? NativeLibrary.Load("libusb-1.0.so.0") : IntPtr.Zero);
@@ -43,10 +49,45 @@ public class Usb : ITransport
     uint tid;
     readonly byte[] chunk = new byte[1 << 20];
 
-    public Usb()
+    // the Z50s on the bus, without opening them
+    static IEnumerable<IntPtr> Cameras(IntPtr ctx, IntPtr list, int count)
+    {
+        var d = new byte[18];
+        for (int i = 0; i < count; i++)
+        {
+            var dev = Marshal.ReadIntPtr(list, i * IntPtr.Size);
+            if (libusb_get_device_descriptor(dev, d) == 0 && BitConverter.ToUInt16(d, 8) == 0x04B0 && BitConverter.ToUInt16(d, 10) == 0x0444)
+                yield return dev;
+        }
+    }
+
+    // empty also when libusb is missing (Android)
+    public static List<(byte Bus, byte Address)> List()
+    {
+        try
+        {
+            if (libusb_init(out var c) < 0) return [];
+            int count = (int)libusb_get_device_list(c, out var list);
+            var found = Cameras(c, list, count).Select(d => (libusb_get_bus_number(d), libusb_get_device_address(d))).ToList();
+            if (count >= 0) libusb_free_device_list(list, 1);
+            libusb_exit(c);
+            return found;
+        }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { return []; }
+    }
+
+    public Usb(byte? bus = null, byte address = 0)
     {
         Check(libusb_init(out ctx));
-        h = libusb_open_device_with_vid_pid(ctx, 0x04B0, 0x0444); // Z50
+        if (bus == null) h = libusb_open_device_with_vid_pid(ctx, 0x04B0, 0x0444); // Z50
+        else
+        {
+            int count = (int)libusb_get_device_list(ctx, out var list);
+            foreach (var d in Cameras(ctx, list, count))
+                if (libusb_get_bus_number(d) == bus && libusb_get_device_address(d) == address && libusb_open(d, out h) < 0)
+                    h = IntPtr.Zero;
+            if (count >= 0) libusb_free_device_list(list, 1);
+        }
         if (h == IntPtr.Zero) { libusb_exit(ctx); throw new IOException("Z50 not found on USB (or no permission)"); }
         libusb_set_auto_detach_kernel_driver(h, 1);
         Check(libusb_claim_interface(h, 0));
@@ -96,18 +137,21 @@ public class WiFi : ITransport
 {
     public static byte[] Guid = System.Security.Cryptography.MD5.HashData(Encoding.UTF8.GetBytes(Dns.GetHostName()));
     readonly TcpClient cmd, evt;
+    public readonly string Name = ""; // what the camera calls itself
     uint tid;
 
     // connected: a connection to the camera that is open already, to be used as it is
-    public WiFi(string host, TcpClient connected = null)
+    public WiFi(string host, TcpClient connected = null, Link link = null)
     {
         try
         {
-            cmd = connected ?? Open(host, 5000);
+            cmd = connected ?? Open(host, 5000, link);
             Send(cmd, 1, Guid, Encoding.Unicode.GetBytes("Z50 Remote\0"), Bytes.U32(0x10000));
             var (kind, body) = Receive(cmd);
             if (kind != 2) throw new IOException("Camera rejected the connection (not paired?)");
-            evt = Open(host, 5000);
+            // after the connection number and GUID: the name, then the protocol version
+            if (body.Length > 24) Name = Encoding.Unicode.GetString(body, 20, body.Length - 24).Split('\0')[0];
+            evt = Open(host, 5000, link);
             Send(evt, 3, body[..4]);
             Receive(evt);
         }
@@ -118,9 +162,9 @@ public class WiFi : ITransport
         }
     }
 
-    static TcpClient Open(string host, int timeoutMs)
+    static TcpClient Open(string host, int timeoutMs, Link link = null)
     {
-        var c = new TcpClient { ReceiveTimeout = 10000 };
+        var c = link?.NewClient() ?? new TcpClient { ReceiveTimeout = 10000 };
         try
         {
             if (!c.ConnectAsync(host, 15740).Wait(timeoutMs)) throw new IOException($"no answer from {host}");

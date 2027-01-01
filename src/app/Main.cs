@@ -13,6 +13,7 @@ public partial class Main : Node2D
 	ConfirmDialog dialog;
 	SideMenu side;
 	Gallery gallery;
+	DeviceSelectionMenu devices;
 	bool stickLogged;
 	ulong sideDownAt; // View is down and not yet a tap or a hold; 0 = no
 	const ulong HoldMs = 600;
@@ -53,7 +54,7 @@ public partial class Main : Node2D
 		bar.SetCornerRadiusAll(6);
 		hud.AddThemeStyleboxOverride("normal", bar);
 		hud.AddThemeFontSizeOverride("font_size", 24);
-		var mode = "auto";
+		var mode = "menu"; // --usb and --wifi skip the device menu
 		var args = OS.GetCmdlineUserArgs();
 		for (int i = 0; i < args.Length; i++)
 		{
@@ -132,7 +133,34 @@ public partial class Main : Node2D
 		gallery.Init(cam);
 		GetNode("UI").AddChild(gallery);
 		GetNode("UI").MoveChild(gallery, dialog.GetIndex()); // over the live view UI, under the dialogs
+		devices = GD.Load<PackedScene>("res://src/menus/device_selection_menu.tscn").Instantiate<DeviceSelectionMenu>();
+		devices.Blocked = () => dialog.Visible;
+		devices.Picked = UseDevice;
+		GetNode("UI").AddChild(devices);
+		GetNode("UI").MoveChild(devices, dialog.GetIndex()); // over everything but the dialogs
+		side.OpenDevices = OpenDevices;
+		if (mode != "menu") devices.Close();
 		GetTree().AutoAcceptQuit = false; // ask first when the window is closed
+	}
+
+	void OpenDevices()
+	{
+		if (stacking) return;
+		if (cam.Recording != null) { cam.Message = "stop recording first"; return; }
+		if (menu.Visible) menu.Toggle();
+		if (side.Visible) side.Toggle();
+		devices.Open();
+	}
+
+	// another camera: nothing on screen or saved applies to it
+	void UseDevice(Device device)
+	{
+		cam.Use(device.Open);
+		marks.Clear();
+		zoom = 0;
+		havePoint = false;
+		shown = null;
+		lastSent = -Vector2.One;
 	}
 
 	public override void _Notification(int what)
@@ -198,6 +226,12 @@ public partial class Main : Node2D
 		}
 		if (dialog.Visible) { dialog.Handle(e, a); return; }
 		if (a == "quit") { AskQuit(); return; }
+		if (devices.Visible)
+		{
+			if (a == "shoot") devices.Accept();
+			if (a == "center" && devices.Selected != null) devices.Close();
+			return;
+		}
 		if (resultsPage is { Visible: true }) { resultsPage.Handle(a); return; }
 		// zoom and rotate carry on to their usual handling
 		if (testing && a is not ("in" or "out" or "rotate")) { FocusTestInput(a); return; }
@@ -670,6 +704,7 @@ public partial class Main : Node2D
 	public override void _Process(double delta)
 	{
 		if (settings.Visible) return;
+		if (devices.Visible) { hud.Visible = false; return; }
 		CheckView();
 		cam.WantPinpoint = testing || (!ManualFocus && (marks.Visible || stacking || side.InAutomation));
 		if (gallery.Visible)
