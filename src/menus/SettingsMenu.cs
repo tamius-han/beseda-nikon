@@ -6,9 +6,16 @@ using System.Linq;
 // Full screen camera settings, tabs on the left. Every list holds what the camera offers.
 public partial class SettingsMenu : Control
 {
-    record Row(string Name, ushort Code, string Labels = "");
+    record Row(string Name, ushort Code, string Labels = "")
+    {
+        public Func<Choices> Local { get; init; } // a setting of the app, with its own list
+        public Func<string> Show { get; init; }   // text of a row without a list
+        public Action Run { get; init; }          // what A does on such a row
+        public bool Clamp { get; init; }          // numbers stop at the ends, names go round
+        public bool IsHeader { get; init; }
+    }
 
-    static readonly (string Tab, Row[] Rows)[] Tabs =
+    static readonly (string Tab, Row[] Rows)[] CameraTabs =
     [
         ("Image", [
             new("Recording destination", 1), new("Save images to", 2),
@@ -33,6 +40,9 @@ public partial class SettingsMenu : Control
             new("Flash sync speed", 0xD074), new("Flash shutter speed", 0xD075), new("Auto ISO flash limit", 0xD199) ])
     ];
 
+    static readonly string[] TabNames = [.. CameraTabs.Select(t => t.Tab), "UI display", "Controls"];
+    IEnumerable<Row> RowsOf(int index) => index < CameraTabs.Length ? CameraTabs[index].Rows
+        : index == CameraTabs.Length ? DisplayRows() : ControlRows();
     Camera cam;
     VBoxContainer rows;
     Label title;
@@ -40,6 +50,7 @@ public partial class SettingsMenu : Control
     ValuePicker list; // the options of the chosen setting
     readonly List<(Row row, Button button)> shown = new();
     int tab, at;                 // open tab and chosen row
+    readonly List<Button> tabs = new();
     double wait, repeat;
     Vector2I held;               // direction being held
     bool fresh = true;           // whatever is held now opened the menu
@@ -59,12 +70,13 @@ public partial class SettingsMenu : Control
         m.AddChild(split);
         var side = new VBoxContainer { CustomMinimumSize = new Vector2(200, 0) };
         split.AddChild(side);
-        for (int i = 0; i < Tabs.Length; i++)
+        for (int i = 0; i < TabNames.Length; i++)
         {
             int index = i;
-            var b = new Button { Text = Tabs[i].Tab, FocusMode = FocusModeEnum.None };
+            var b = new Button { Text = TabNames[i], FocusMode = FocusModeEnum.None };
             b.Pressed += () => m.ShowTab(index);
             side.AddChild(b);
+            m.tabs.Add(b);
         }
         foreach (var (pad, key, what) in new[] { (9, "PgUp", "previous tab"), (10, "PgDn", "next tab"), (0, "Enter", "options"), (1, "Esc", "back") })
         {
@@ -123,7 +135,7 @@ public partial class SettingsMenu : Control
 
     public void Open()
     {
-        var codes = Tabs.SelectMany(t => t.Rows).Select(r => (uint)r.Code).Where(c => c >= 0x5004).Concat(new uint[] { 0xD017, 0xD018, 0xD019, 0xD01A, 0xD01B, 0xD01C, 0xD01D, 0xD15E });
+        var codes = CameraTabs.SelectMany(t => t.Rows).Select(r => (uint)r.Code).Where(c => c >= 0x5004).Concat(new uint[] { 0xD017, 0xD018, 0xD019, 0xD01A, 0xD01B, 0xD01C, 0xD01D, 0xD15E });
         cam.Commands.Enqueue(("settings_read", codes.ToArray()));
         Show();
         fresh = true;
@@ -136,12 +148,26 @@ public partial class SettingsMenu : Control
     void ShowTab(int index)
     {
         list.Close();
-        tab = Mathf.PosMod(index, Tabs.Length);
-        title.Text = Tabs[tab].Tab + " settings";
+        listening = null;
+        tab = Mathf.PosMod(index, TabNames.Length);
+        title.Text = TabNames[tab] + " settings";
+        // the open tab is filled with the colour of a chosen row
+        var active = new StyleBoxFlat { BgColor = new Color(0.2f, 0.4f, 0.8f) };
+        active.SetCornerRadiusAll(6);
+        active.SetContentMarginAll(4);
+        for (int i = 0; i < tabs.Count; i++)
+            foreach (var state in new[] { "normal", "hover", "pressed" })
+                if (i == tab) tabs[i].AddThemeStyleboxOverride(state, active);
+                else tabs[i].RemoveThemeStyleboxOverride(state);
         foreach (var child in rows.GetChildren()) { rows.RemoveChild(child); child.QueueFree(); }
         shown.Clear();
-        foreach (var row in Tabs[tab].Rows)
+        foreach (var row in RowsOf(tab))
         {
+            if (row.IsHeader)
+            {
+                rows.AddChild(new Label { Text = row.Name, Modulate = new Color(0.5f, 0.7f, 1) });
+                continue;
+            }
             var button = new Button { Alignment = HorizontalAlignment.Left };
             int n = shown.Count;
             button.FocusEntered += () => at = n;
@@ -167,6 +193,9 @@ public partial class SettingsMenu : Control
     // null = cannot be chosen now
     string Value(Row row)
     {
+        if (row.Show != null) return row.Show();
+        if (row.Run != null) return "";
+        if (row.Local != null) { var c = row.Local(); return c.Names[c.Current]; }
         if (row.Code == 1) return new[] { "Camera", "PC", "Camera + PC" }[cam.RecordTo];
         if (row.Code == 2) return cam.RecordTo == 0 ? null : cam.SaveTo;
         if (row.Code == 0x5003) return cam.ImageSizes.Length == 0 ? null : cam.ImageSize;
@@ -176,7 +205,14 @@ public partial class SettingsMenu : Control
     void Change(Row row, int by)
     {
         if (Value(row) == null) return;
-        if (row.Code == 1) Store("recordTo", $"{Mathf.PosMod(cam.RecordTo + by, 3)}");
+        if (row.Local != null)
+        {
+            var c = row.Local();
+            int to = row.Clamp ? Math.Clamp(c.Current + by, 0, c.Names.Length - 1) : Mathf.PosMod(c.Current + by, c.Names.Length);
+            c.Pick(to);
+        }
+        else if (row.Run != null || row.Show != null) return;
+        else if (row.Code == 1) Store("recordTo", $"{Mathf.PosMod(cam.RecordTo + by, 3)}");
         else if (row.Code == 2) Browse();
         else if (row.Code == 0x5003)
             cam.Commands.Enqueue(("image_size", [(uint)Mathf.PosMod(Array.IndexOf(cam.ImageSizes, cam.ImageSize) + by, cam.ImageSizes.Length)]));
@@ -187,7 +223,8 @@ public partial class SettingsMenu : Control
     // everything the setting can be set to, null if there is no list
     Choices Options(Row row)
     {
-        if (Value(row) == null) return null;
+        if (row.Local != null) return row.Local();
+        if (Value(row) == null || row.Run != null) return null;
         if (row.Code == 1)
             return new(["Camera", "PC", "Camera + PC"], cam.RecordTo, i => Store("recordTo", $"{i}"));
         if (row.Code == 0x5003)
@@ -200,7 +237,8 @@ public partial class SettingsMenu : Control
     // A or a click
     void Activate(Row row)
     {
-        if (row.Code == 2) { if (Value(row) != null) Browse(); }
+        if (row.Run != null) { row.Run(); Refresh(); }
+        else if (row.Code == 2) { if (Value(row) != null) Browse(); }
         else if (Options(row) is { } options) list.Open(row.Name, options);
     }
 
@@ -218,7 +256,7 @@ public partial class SettingsMenu : Control
         foreach (var (row, button) in shown)
         {
             var value = Value(row);
-            button.Text = $"{row.Name}:   {value ?? (row.Code == 2 ? "-" : "not available")}";
+            button.Text = value == "" ? row.Name : $"{row.Name}:   {value ?? (row.Code == 2 ? "-" : "not available")}";
             button.Modulate = new Color(1, 1, 1, value == null ? 0.4f : 1);
         }
     }
@@ -262,6 +300,12 @@ public partial class SettingsMenu : Control
         {
             wait = 0.2;
             Refresh();
+        }
+        if (listening != null)
+        {
+            if (Time.GetTicksMsec() - listenFrom > 5000) { listening = null; Refresh(); }
+            fresh = true; // the press being captured must not also move the cursor
+            return;
         }
         var dir = Direction();
         if (fresh) { (fresh, held, repeat) = (false, dir, double.MaxValue); return; }
@@ -328,6 +372,7 @@ public partial class SettingsMenu : Control
         DialogButtons.Track(e);
         if (before != DialogButtons.UsingPad) ShowHints();
         GetViewport().SetInputAsHandled();
+        if (Capture(e)) return;
         if (Command(e) is { } command) Press(command);
     }
 }

@@ -9,8 +9,10 @@ public partial class Menu : PanelContainer
 	Camera cam;
 	public Camera Cam { set => cam = value; }
 	[Export] public StyleBox Normal, Selected; // row backgrounds
-	readonly PanelContainer[] lines = new PanelContainer[9];
+	readonly PanelContainer[] lines = new PanelContainer[10];
 	public Action OpenSettings;
+	public Action<int> Ghost;
+	void OpenGhost() => picker.Open("Ghost image", new(["Off", "From file...", "From camera..."], 0, i => Ghost(i)));
 	readonly Label[] values = new Label[7];
 	Label modeTitle;
 	CheckButton reset;
@@ -43,6 +45,9 @@ public partial class Menu : PanelContainer
 		lines[8] = new PanelContainer();
 		lines[8].AddChild(new Label { Text = "All settings..." });
 		lines[7].GetParent().AddChild(lines[8]);
+		lines[9] = new PanelContainer();
+		lines[9].AddChild(new Label { Text = "Ghost image..." });
+		lines[7].GetParent().AddChild(lines[9]);
 		picker = ValuePicker.Create(this, GetThemeStylebox("panel"), Normal, Selected);
 		for (int i = 0; i < lines.Length; i++)
 		{
@@ -52,7 +57,7 @@ public partial class Menu : PanelContainer
 			{
 				if (e is InputEventMouseMotion && (row != index || !picker.IsOpen)
 					|| e is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left })
-					{ OpenValues(index); if (index == 8 && e is InputEventMouseButton) OpenSettings(); }
+					{ OpenValues(index); if (index == Rows.Length + 2) OpenGhost(); else if (index == Rows.Length + 1 && e is InputEventMouseButton) OpenSettings(); }
 			};
 		}
 		// the switch covers the last row, so it needs its own
@@ -70,7 +75,8 @@ public partial class Menu : PanelContainer
 	public void Accept()
 	{
 		if (picker.IsOpen) picker.Confirm();
-		else if (row == 8) OpenSettings();
+		else if (row == Rows.Length + 1) OpenSettings();
+		else if (row == Rows.Length + 2) OpenGhost();
 		else if (row == Rows.Length) reset.ButtonPressed = !reset.ButtonPressed;
 		else OpenValues(row);
 	}
@@ -98,15 +104,16 @@ public partial class Menu : PanelContainer
 		if (!cam.Editable(code) || !cam.Props.TryGetValue(code, out var p) || p.Values.Length == 0) return null;
 		var names = Array.ConvertAll(p.Values, v => Name(code, v));
 		int current = Array.IndexOf(p.Values, p.Current);
-		if (code != 0x500F) return new(names, current, i => cam.Set(code, p.Values[i]));
+		ushort autoIso = code == 0xD1AA ? (ushort)0xD0AD : (ushort)0xD054;
+		if (code != 0x500F && code != 0xD1AA) return new(names, current, i => cam.Set(code, p.Values[i]));
 		// ISO has an auto entry on top
-		bool auto = Value(0xD054) == 1;
+		bool auto = Value(autoIso) == 1;
 		return new(names.Prepend("Auto").ToArray(), auto ? 0 : current + 1, i =>
 		{
-			if (i == 0) cam.Set(0xD054, 1);
+			if (i == 0) cam.Set(autoIso, 1);
 			else
 			{
-				if (auto) cam.Set(0xD054, 0);
+				if (auto) cam.Set(autoIso, 0);
 				cam.Set(code, p.Values[i - 1]);
 			}
 		});
@@ -146,16 +153,28 @@ public partial class Menu : PanelContainer
 	}
 
 	// some bodies report AF mode under 0xD161 rather than 0xD061
-	ushort Code(int i) => Rows[i].code == 0xD061 && !cam.Props.ContainsKey(0xD061) ? (ushort)0xD161 : Rows[i].code;
+	// with the camera in video mode the exposure rows act on the movie settings
+	ushort Code(int i) => Rows[i].code switch
+	{
+		0x500F when cam.VideoMode => 0xD1AA,
+		0x5007 when cam.VideoMode => 0xD1A9,
+		0xD100 when cam.VideoMode => 0xD1A8,
+		0x5010 when cam.VideoMode => 0xD1AB,
+		0xD061 when !cam.Props.ContainsKey(0xD061) => 0xD161,
+		var code => code
+	};
+
+	static ushort Stills(ushort code) => code switch { 0xD1AA => 0x500F, 0xD1A9 => 0x5007, 0xD1A8 => 0xD100, 0xD1AB => 0x5010, _ => code };
 
 	void Change(int by)
 	{
-		if (row == 8) return;
+		if (row > Rows.Length) return;
 		if (row == Rows.Length) { reset.ButtonPressed = by > 0; return; }
 		var code = Code(row);
 		if (!cam.Editable(code)) return;
 		if (!cam.Props.TryGetValue(code, out var p) || p.Values.Length == 0) return;
 		if (code == 0x500F && Value(0xD054) == 1) cam.Set(0xD054, 0);
+		if (code == 0xD1AA && Value(0xD0AD) == 1) cam.Set(0xD0AD, 0);
 		int i = Array.IndexOf(p.Values, p.Current);
 		cam.Set(code, p.Values[Math.Clamp(i + by, 0, p.Values.Length - 1)]);
 	}
@@ -164,12 +183,12 @@ public partial class Menu : PanelContainer
 	// exposure mode (1 M, 2 P, 3 A, 4 S), which the mode dial may lock.
 	public void Auto()
 	{
-		if (row == Rows.Length) return;
+		if (row >= Rows.Length) return;
 		var code = Rows[row].code;
 		uint mode = Value(0x500E);
-		if (code == 0x500F) cam.Set(0xD054, 1);
+		if (code == 0x500F) cam.Set(cam.VideoMode ? (ushort)0xD0AD : (ushort)0xD054, 1);
 		else if (code == 0x5005) cam.Set(0x5005, 2);
-		else if (code == 0x5010) cam.Set(0x5010, 0);
+		else if (code == 0x5010) cam.Set(Code(row), 0);
 		else if (code == 0x5007 && mode is 1 or 3) cam.Set(0x500E, mode == 1 ? 4u : 2u);
 		else if (code == 0xD100 && mode is 1 or 4) cam.Set(0x500E, mode == 1 ? 3u : 2u);
 	}
@@ -179,13 +198,16 @@ public partial class Menu : PanelContainer
 		if (!cam.Props.TryGetValue(code, out var p)) return "...";
 		uint v = p.Current, mode = Value(0x500E);
 		if (code == 0x500F && Value(0xD054) == 1) return $"Auto ({Value(0xD0B5)})";
+		if (code == 0xD1AA && Value(0xD0AD) == 1) return "Auto";
 		bool auto = code == 0x5007 && mode is 2 or 4 || code == 0xD100 && mode is 2 or 3;
 		return Name(code, v) + (auto ? " (auto)" : "");
 	}
 
 	// how one value of a setting reads
-	static string Name(ushort code, uint v) => code switch
+	static string Name(ushort code, uint v) => Stills(code) switch
 	{
+		0xD1A6 => v == 1 ? "Video" : "Photo",
+		0x500E => InfoOverlay.ModeName(v),
 		0xD061 or 0xD161 => v switch { 0 => "AF-S", 1 => "AF-C", 2 => code == 0xD061 ? "AF-F" : "AF-A", 3 or 4 => "MF", _ => $"{v}" },
 		Camera.AfArea => v switch
 		{

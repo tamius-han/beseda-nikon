@@ -74,7 +74,21 @@ public partial class GuideOverlay : Control
         return list;
     }
 
-    float width = 1; // thickness of guides and zones, from the settings
+    public static readonly string[] Alignments =
+        ["Center", "Guide: top left", "Guide: top right", "Guide: bottom left", "Guide: bottom right"];
+
+    // The point a zone is aligned on, as a fraction of a rectangle: the centre, or where the
+    // guide's lines cross in that quarter. A guide without a crossing there gets the third.
+    static Vector2 Anchor(int guide, Vector2 size, int align)
+    {
+        if (align == 0) return new(0.5f, 0.5f);
+        bool right = align is 2 or 4, bottom = align >= 3;
+        foreach (var p in Positions(guide, size))
+            if (p.X != 0.5f && p.Y != 0.5f && p.X > 0.5f == right && p.Y > 0.5f == bottom) return p;
+        return new(right ? 2 / 3f : 1 / 3f, bottom ? 2 / 3f : 1 / 3f);
+    }
+
+    float width = 1; // thickness of the line being drawn
 
     // with a half transparent black pixel on either side
     void Line(Vector2 a, Vector2 b, Color colour)
@@ -95,14 +109,12 @@ public partial class GuideOverlay : Control
         DrawRect(r, colour, false, width);
     }
 
-    // A zone is placed so that a crossing of its own guide lands on the same crossing
-    // of the picture's guide (the centre, when centred). Only where the two shapes
-    // cannot meet at full size (golden triangles) is the zone made smaller.
-    static Rect2 Place(Rect2 picture, Vector2 size, int guide, int at)
+    // A zone is placed so that the alignment point of its own guide lands on the same
+    // point of the picture's guide. Only where the two shapes cannot meet at full size
+    // (golden triangles) is the zone made smaller.
+    static Rect2 Place(Rect2 picture, Vector2 size, int guide, int align)
     {
-        var on = Positions(guide, picture.Size);
-        at = Math.Clamp(at, 0, on.Count - 1);
-        Vector2 target = on[at] * picture.Size, own = Positions(guide, size)[at] * size;
+        Vector2 target = Anchor(guide, picture.Size, align) * picture.Size, own = Anchor(guide, size, align) * size;
         float scale = 1;
         for (int axis = 0; axis < 2; axis++)
         {
@@ -119,6 +131,12 @@ public partial class GuideOverlay : Control
         int guide = Math.Clamp(Setting("guide", 0), 0, Guides.Length - 1);
         foreach (var (a, b) in Lines(guide, frame)) Line(a, b, Colors.White);
 
+        // zones have their own thicknesses, the same for all of them
+        float outline = Math.Clamp(Setting("zoneOutline", (int)width), 1, 8);
+        float guideLine = Math.Clamp(Setting("zoneGuideLine", (int)width), 1, 8);
+        bool zoneGuides = Setting("zoneGuides", 0) == 1;
+        float opacity = Setting("zoneOpacity", 50) / 100f;
+
         bool portrait = frame.Size.Y > frame.Size.X; // zones turn with the picture
         foreach (var zone in Zones)
         {
@@ -130,12 +148,14 @@ public partial class GuideOverlay : Control
             if (portrait) aspect = 1 / aspect;
             var size = new Vector2(Math.Min(frame.Size.X, frame.Size.Y * aspect), 0);
             size.Y = size.X / aspect;
-            var box = Place(frame, size, guide, Setting(key + "At", 0));
+            var box = Place(frame, size, guide, Math.Clamp(Setting("zoneAlign", 0), 0, Alignments.Length - 1));
             var colour = Palette[Math.Clamp(Setting(key + "Colour", zone.Colour), 0, Palette.Length - 1)].Colour;
 
-            if (Setting(key + "Guide", 0) == 1)
+            width = guideLine;
+            if (zoneGuides)
                 foreach (var (a, b) in Lines(guide, box))
-                    Line(a, b, colour with { A = Setting(key + "Opacity", 50) / 100f });
+                    Line(a, b, colour with { A = opacity });
+            width = outline;
             Box(box.Grow(-(width / 2 + 1)), colour); // stays visible along the edge of the picture
         }
     }

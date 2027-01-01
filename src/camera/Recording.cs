@@ -17,13 +17,29 @@ public partial class Camera
     void ResetRecording()
     {
         Recording = null;
+        shootAt = 0;
         videoSwitch = -1;
         statusAt = commandAt = 0;
         sawIdle = applicationMode = false;
     }
 
-    // the shutter button: record in video mode, else take a photo
+    public volatile int CountdownMs; // self-timer, 0 = off
+    long shootAt, shownSecond;
+
+    // with a timer the first press starts it and a second one calls it off
     void Shutter()
+    {
+        if (CountdownMs > 0 && Recording == null)
+        {
+            (shootAt, shownSecond) = (shootAt == 0 ? Environment.TickCount64 + CountdownMs : 0, 0);
+            if (shootAt == 0) Message = "timer cancelled";
+            return;
+        }
+        Fire();
+    }
+
+    // record in video mode, else take a photo
+    void Fire()
     {
         if (Recording != null) { StopRecording(); return; }
         // if the switch position is unknown, just try: photo mode refuses to record
@@ -95,6 +111,12 @@ public partial class Camera
     void PollRecording()
     {
         long now = Environment.TickCount64;
+        if (shootAt != 0)
+        {
+            long second = (shootAt - now + 999) / 1000;
+            if (second <= 0) { shootAt = 0; Message = "shutter"; Fire(); }
+            else if (second != shownSecond) { shownSecond = second; Message = $"{second}..."; }
+        }
         if (now < statusAt) return;
         statusAt = now + 500;
 

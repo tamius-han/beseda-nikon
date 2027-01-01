@@ -41,7 +41,7 @@ public partial class InfoOverlay : RichTextLabel
             + $"EV {Paint($"{(short)V(0x5010) / 1000.0:+0.0;-0.0;0}", false, cam.Editable(0x5010))}   "
             + (locked ? "[color=#fd4]AE-L[/color]   " : "")
             + $"[img=0x{size}]res://img/icons/zoom.svg[/img] {Paint($"{zoom}", false)}   "
-            + $"[img=0x{size}]res://img/icons/rotate.svg[/img] {Paint($"{rot}", autoRot)}[/center]";
+            + $"[img=0x{size}]res://img/icons/rotate.svg[/img] {Paint($"{(rot == 180 ? 180 : -rot)}", autoRot)}[/center]";
 
         ev = (sbyte)V(0xD1B1) / 6.0; // light meter; assumed: positive = over, 1/6 stops
         var screen = GetViewportRect().Size;

@@ -56,6 +56,7 @@ public partial class Gallery : Control
 
     public void Close()
     {
+        Pick = null;
         CloseFull();
         cam.Gallery = null;
         browse = null;
@@ -84,9 +85,17 @@ public partial class Gallery : Control
         else ShowSelected();
     }
 
+    public Action<uint> Pick; // set: the next accept chooses instead of viewing
+
     public void Accept()
     {
         if (viewing != null || cells.Count == 0) return;
+        if (Pick is { } pick) // choosing a ghost image
+        {
+            pick(cells[selected].Photo.Handle);
+            Close();
+            return;
+        }
         ResetZoom();
         ShowSelected();
     }

@@ -107,16 +107,16 @@ public partial class Main : Node2D
         GetNode("UI").AddChild(guides);
         GetNode("UI").MoveChild(guides, 0); // under everything else
         side.PictureSize = () => pictureSize;
-        int saved = side.Get("rotation", -1);
-        forced = saved == -1 ? null : saved;
         GetNode("UI").AddChild(histogram = new Histogram { Position = new Vector2(12, 500) });
         GetNode("UI").AddChild(playing = new PlayOverlay());
         GetNode("UI").MoveChild(playing, dialog.GetIndex()); // under the dialogs
         GetNode("UI").AddChild(recording = new RecordOverlay());
         GetNode("UI").MoveChild(recording, dialog.GetIndex());
         GetNode("UI").AddChild(settings = SettingsMenu.Create(cam, binds));
+        settings.App = side;
         settings.Theme = side.Theme;
         settings.Apply();
+        SetupExtras();
         menu.OpenSettings = () => { menu.Toggle(); settings.Open(); };
         stop = new Button { Text = "Stop", FocusMode = Control.FocusModeEnum.None, Visible = false };
         DialogButtons.Outline(stop, Colors.White);
@@ -174,7 +174,6 @@ public partial class Main : Node2D
             stickLogged = pushed;
         }
         int padCode = binds.PadCode(e), keyCode = Bindings.KeyCode(e);
-        if (side.Listening) { side.Capture(padCode, keyCode); return; }
         // digits and the like go into a focus pull time field
         if (marks.Visible && !dialog.Visible && !stacking && e is InputEventKey typing && marks.Type(typing)) return;
         string a = binds.Action(padCode, keyCode);
@@ -281,11 +280,6 @@ public partial class Main : Node2D
             cam.Commands.Enqueue(("zoom", [(uint)zoom])); // the camera may drop zoom on capture
         }
         if (a == "af") TryAutofocus();
-        if (a == "rotate")
-        {
-            forced = forced switch { null => 0, 0 => 90, 90 => -90, _ => null };
-            side.Store("rotation", forced ?? -1); // -1 = auto
-        }
         if (a == "center") point = look = whole / 2;
         if (a is "in" or "out")
         {
@@ -301,8 +295,8 @@ public partial class Main : Node2D
     // before discarding the saved ones. (The focus automation menu never gets here.)
     void TryAutofocus()
     {
-        if (ManualFocus && marks.Visible) cam.Message = "R2 is off in manual focus mode: use L4";
-        else if (ManualFocus && marks.Marks.Count > 0)
+        if (!ManualAf && ManualFocus && marks.Visible) cam.Message = "R2 is off in manual focus mode: use L4";
+        else if (!ManualAf && ManualFocus && marks.Marks.Count > 0)
             dialog.Warn("You have set focus positions. Using autofocus will clear your saved positions.",
                 () => marks.Clear(), "Clear positions");
         else
@@ -386,7 +380,8 @@ public partial class Main : Node2D
     }
 
     bool panned; // the view was last moved with the left stick
-    bool ManualFocus => side.Get("focusMode", 0) == 1;
+    bool ManualFocus => side.Get("focusMode", 0) >= 1;
+    bool ManualAf => side.Get("focusMode", 0) == 2; // autofocus sets, manual replays
 
     void EnterPositions()
     {
@@ -444,6 +439,12 @@ public partial class Main : Node2D
     {
         if (cam.Status != "" || cam.Driving || cam.Goal >= 0) return;
         if (!ManualFocus) marks.Add(point, -1, zoom, look);
+        else if (ManualAf && cam.LensPosition < 0) // autofocused: find where the lens is
+        {
+            saving = (point, zoom, look);
+            cam.Measured = -1;
+            Run("locate", []);
+        }
         else
         {
             var spot = (point, zoom, look);
@@ -701,6 +702,9 @@ public partial class Main : Node2D
                 shown = f;
             }
         }
+        cam.CountdownMs = new[] { 0, 2000, 5000, 10000, 20000 }[side.Get("countdown", 0)];
+        int chosen = side.Get("rotation", -1); // View menu; -1 = auto
+        forced = chosen == -1 ? null : chosen;
         if (forced != null) rot = forced.Value;
         else if (shown != null && view.Texture != null) ReadHeader(shown.Header, view.Texture.GetWidth(), view.Texture.GetHeight());
 
@@ -727,6 +731,7 @@ public partial class Main : Node2D
         // clear of the info bar when that is at the bottom
         playing.Bottom = info.Visible && !top ? info.Block + 2 * gap : 24;
         playing.Update(cam.Stage);
+        UpdateExtras();
         recording.TextSize = side.Theme.DefaultFontSize;
         recording.Top = info.Visible && top ? info.Block + 2 * gap : 12;
         recording.Update(cam.Recording);
@@ -770,7 +775,12 @@ public partial class Main : Node2D
         sinceSend += delta;
         if (havePoint && !dialog.Visible && !side.Visible && !stacking && resultsPage is not { Visible: true })
         {
-            Vector2 Turn(Vector2 m) => rot switch { 90 => new(-m.Y, m.X), -90 => new(m.Y, -m.X), _ => m };
+            // a direction on the screen as a direction in the camera's picture
+            Vector2 Turn(Vector2 m)
+            {
+                m *= Mirror;
+                return rot switch { 90 => new(-m.Y, m.X), -90 => new(m.Y, -m.X), 180 => -m, _ => m };
+            }
             float speed = (float)(Area().X * 0.6 * delta);
             if (pan != Vector2.Zero) Pan(Turn(pan) * speed);
             if (spot != Vector2.Zero) MoveSpot(Turn(spot) * speed);
@@ -786,6 +796,16 @@ public partial class Main : Node2D
         ShowNotice();
     }
 
+    // -1 on the axes of the screen that are mirrored: none, horizontal, vertical, both
+    Vector2 Mirror
+    {
+        get
+        {
+            int m = side.Get("mirror", 0);
+            return new((m & 1) != 0 ? -1 : 1, (m & 2) != 0 ? -1 : 1);
+        }
+    }
+
     void Layout(Vector2 tex)
     {
         var area = Area();
@@ -799,11 +819,12 @@ public partial class Main : Node2D
         view.RegionEnabled = digital;
         view.RegionRect = crop;
         var screen = GetViewportRect().Size;
-        var turned = rot == 0 ? crop.Size : new Vector2(crop.Size.Y, crop.Size.X);
+        bool sideways = Math.Abs(rot) == 90;
+        var turned = sideways ? new Vector2(crop.Size.Y, crop.Size.X) : crop.Size;
         float scale = Math.Min(screen.X / turned.X, screen.Y / turned.Y);
-        view.Position = screen / 2;
-        view.Scale = new Vector2(scale, scale);
-        view.RotationDegrees = -rot;
+        // mirroring is meant as seen on screen; the scale works on the picture before it is turned
+        var flip = sideways ? new Vector2(Mirror.Y, Mirror.X) : Mirror;
+        view.Transform = Transform2D.Identity.Scaled(flip * scale).Rotated(Mathf.DegToRad(-rot)).Translated(screen / 2);
         // guides and zones describe the whole frame, so they are hidden while magnified
         pictureSize = turned * scale;
         guides.Show(zoom == 0 && view.Visible ? new Rect2((screen - pictureSize) / 2, pictureSize) : null);

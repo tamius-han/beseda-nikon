@@ -28,6 +28,7 @@ public partial class Camera
     {
         if (!Props.TryGetValue(code, out var p)) return true;
         uint mode = Props.TryGetValue(0x500E, out var m) ? m.Current : 0;
+        if (code == 0x500E && VideoMode) return false;
         return p.Writable && !refused.ContainsKey(code) && !(code == 0x5007 && mode is 2 or 4) && !(code == 0xD100 && mode is 2 or 3);
     }
     public volatile uint[] ZoomWidths = []; // widest crop first
@@ -103,6 +104,7 @@ public partial class Camera
             var open = io.Transact(0x1002, [1]).code;
             if (open != 0x2001 && open != 0x201E) Call(0x1002, 1);
             io.Transact(0x90C2, [1]); // remote mode
+            shared = false;
             io.Transact(0x1016, [0xD1AC], [3]); // live view size: XGA, the largest
             ReadModel();
             calibrationFor = null;
@@ -157,6 +159,7 @@ public partial class Camera
                 if (zoomWanted >= 0) ApplyZoom();
                 if (Goal >= 0 && !Driving) SeekGoal();
                 if (pending.Count > 0) Verify();
+                PollExtras();
                 var (code, data) = io.Transact(0x9203, []);
                 if (code == 0x2019) { Thread.Sleep(30); continue; }
                 if (code != 0x2001) throw new InvalidDataException($"live view 0x{code:X4}");
@@ -176,8 +179,11 @@ public partial class Camera
     void Execute(string name, uint[] a)
     {
         if (name == "point") io.Transact(0x9205, a);
+        else if (name == "ghost") FetchGhost(a[0]);
+        else if (name == "locate") Locate();
         else if (name == "af")
         {
+            LensPosition = -1; // autofocus moves the lens: the origin has to be found again
             try { if (WantPinpoint) UsePinpoint(); }
             catch (InvalidDataException e) { Message = $"pinpoint focus: {e.Message}"; return; }
             LensPosition = -1; Goal = -1; heading = 0; io.Transact(0x90C1, []); Ready();
@@ -396,9 +402,8 @@ public partial class Camera
         lastMode = mode;
         if (Environment.TickCount64 < watch.until && Props.TryGetValue(Aperture, out var p) && p.Current == watch.old)
         {
-            refused[Aperture] = true;
             watch = default;
-            Message = "aperture is fixed by the lens";
+            Message = "the camera did not change the aperture";
         }
     }
 
@@ -552,7 +557,14 @@ public partial class Camera
         foreach (ushort prop in new ushort[] { 0x500F, 0x5007, 0xD100, 0x5005, 0xD054, 0x500E, 0xD061, 0xD161, 0x5010, 0xD1B1, 0xD0B5, AfArea })
             if (ReadProp(prop) is { } p) Props[prop] = p;
         CheckAperture();
-        if (ReadProp(0xD1A6) is { } selector) videoSwitch = (int)selector.Current; // photo/video switch
+        if (ReadProp(0xD1A6) is { } selector) // photo/video switch
+        {
+            videoSwitch = (int)selector.Current;
+            Props[0xD1A6] = selector;
+        }
+        if (videoSwitch == 1)
+            foreach (ushort code in new ushort[] { 0xD1A8, 0xD1A9, 0xD1AA, 0xD1AB, 0xD0AD })
+                if (ReadProp(code) is { } movie) Props[code] = movie;
         LoadCalibration();
         nextRefresh = Environment.TickCount64 + 1000;
     }
