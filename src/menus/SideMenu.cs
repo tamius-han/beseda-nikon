@@ -207,6 +207,18 @@ public partial class SideMenu : HBoxContainer
         }) { Disabled = fixedNow, Values = fixedNow ? null : List };
     }
 
+    public Func<string> GhostName;
+    public Func<bool> GhostOn;
+    public Action GhostToggle, GhostSelect;
+    public bool OnGhostPage => pages.Count > 0 && pages[^1].Name == "Ghost image";
+
+    // rebuilt each time: what can be chosen depends on whether there is an image
+    public void ShowGhostPage()
+    {
+        ShowPage("Overlays");
+        Open("Ghost image");
+    }
+
     public Func<Vector2> PictureSize; // of the live view on screen
 
     void Open(string page)
@@ -242,6 +254,7 @@ public partial class SideMenu : HBoxContainer
         {
             items.Add(Flag("Histogram", "histogram", 0));
             items.Add(Flag("Level", "level", 0));
+            items.Add(Link("Ghost image"));
             items.Add(Flag("Zebras", "zebraOn", 0));
             items.Add(Flag("Clipping", "clipping", 0));
             int Guide() => Math.Clamp(Get("guide", 0), 0, GuideOverlay.Guides.Length - 1);
@@ -256,6 +269,14 @@ public partial class SideMenu : HBoxContainer
             foreach (var zone in GuideOverlay.Zones.Where(z => Get("zone" + z.Name + "InMenu", 1) == 1))
                 items.Add(Flag(zone.Name, "zone" + zone.Name, 0) with { Tint = () => GuideOverlay.Palette[Colour(zone)].Colour });
             if (items.Count == 0) items.Add(new("All zones are hidden", () => "", d => { }) { Disabled = true });
+        }
+        else if (page == "Ghost image")
+        {
+            bool none = GhostName() == "";
+            items.Add(new("Enable", () => Arrows(!none && GhostOn() ? "On" : "Off"), d => { if (!none) GhostToggle(); }) { Disabled = none });
+            items.Add(new("Select image", () => GhostName() is var name && name.Length > 24 ? name[..21] + "..." : GhostName(),
+                d => { if (d > 0) GhostSelect(); }));
+            items.Add(Number("Image opacity", "ghostOpacity", 40, 10, 10, 100));
         }
         else if (page == "Focus automation")
         {

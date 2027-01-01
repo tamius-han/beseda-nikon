@@ -9,10 +9,8 @@ public partial class Menu : PanelContainer
 	Camera cam;
 	public Camera Cam { set => cam = value; }
 	[Export] public StyleBox Normal, Selected; // row backgrounds
-	readonly PanelContainer[] lines = new PanelContainer[10];
+	readonly PanelContainer[] lines = new PanelContainer[9];
 	public Action OpenSettings;
-	public Action<int> Ghost;
-	void OpenGhost() => picker.Open("Ghost image", new(["Off", "From file...", "From camera..."], 0, i => Ghost(i)));
 	readonly Label[] values = new Label[7];
 	Label modeTitle;
 	CheckButton reset;
@@ -45,9 +43,6 @@ public partial class Menu : PanelContainer
 		lines[8] = new PanelContainer();
 		lines[8].AddChild(new Label { Text = "All settings..." });
 		lines[7].GetParent().AddChild(lines[8]);
-		lines[9] = new PanelContainer();
-		lines[9].AddChild(new Label { Text = "Ghost image..." });
-		lines[7].GetParent().AddChild(lines[9]);
 		picker = ValuePicker.Create(this, GetThemeStylebox("panel"), Normal, Selected);
 		for (int i = 0; i < lines.Length; i++)
 		{
@@ -57,7 +52,7 @@ public partial class Menu : PanelContainer
 			{
 				if (e is InputEventMouseMotion && (row != index || !picker.IsOpen)
 					|| e is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left })
-					{ OpenValues(index); if (index == Rows.Length + 2) OpenGhost(); else if (index == Rows.Length + 1 && e is InputEventMouseButton) OpenSettings(); }
+					{ OpenValues(index); if (index == Rows.Length + 1 && e is InputEventMouseButton) OpenSettings(); }
 			};
 		}
 		// the switch covers the last row, so it needs its own
@@ -76,7 +71,6 @@ public partial class Menu : PanelContainer
 	{
 		if (picker.IsOpen) picker.Confirm();
 		else if (row == Rows.Length + 1) OpenSettings();
-		else if (row == Rows.Length + 2) OpenGhost();
 		else if (row == Rows.Length) reset.ButtonPressed = !reset.ButtonPressed;
 		else OpenValues(row);
 	}
