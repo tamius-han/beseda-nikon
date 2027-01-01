@@ -105,7 +105,7 @@ public partial class Camera
 			if (mode == "menu" && source == null) { Thread.Sleep(100); continue; }
 			switching = false;
 			try { Session(); }
-			catch (Exception e) { Latest = null; Status = e.Message + " - retrying"; Thread.Sleep(2000); }
+			catch (Exception e) { Latest = null; Status = e.Message + " - retrying"; for (int i = 0; i < 20 && running && !switching; i++) Thread.Sleep(100); }
 		}
 	}
 

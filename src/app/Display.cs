@@ -5,7 +5,7 @@ using System;
 public partial class Main
 {
 	// how much smaller everything is drawn in desktop mode: 26 px menu text becomes 16
-	const float DesktopScale = 16f / 26;
+	const float DesktopScale = 1;// 16f / 26;
 	public static float Shrink { get; private set; } = 1;
 	float systemScale = 1;
 

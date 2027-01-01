@@ -38,7 +38,8 @@ public partial class SettingsMenu
         yield return Named("Overlay position", "overlayTop", 0, ["Bottom", "Top"]);
         // until changed, the padding follows half the font size
         yield return Setting("Overlay padding", "overlayPad", App.Get("overlaySize", 32) / 2, Span(0, 200, 2));
-        yield return Setting("Overlay text", "overlaySize", 32, Span(16, 64, 2));
+        yield return Main.Shrink < 1 ? Setting("Overlay text", "overlaySizeDesktop", 16, Span(10, 48, 2))
+            : Setting("Overlay text", "overlaySize", 32, Span(16, 64, 2));
         // desktop mode has its own size, shown as it appears on screen
         yield return Main.Shrink < 1 ? Setting("Menu text", "menuSizeDesktop", 16, Span(10, 48, 2))
             : Setting("Menu text", "menuSize", 26, Span(10, 48, 2));
@@ -81,6 +82,8 @@ public partial class SettingsMenu
         yield return Header("Window");
         yield return Named("Launch in full screen", "fullscreen", 2, ["Yes", "No", "Autodetect"]);
         yield return Named("Use desktop mode", "desktop", 2, ["No", "Yes", "Autodetect"]);
+        yield return Header("Mouse and touch");
+        yield return Named("Click/touch to focus", "clickFocus", 0, ["Yes", "No"]);
     }
 
     IEnumerable<Row> ControlRows()

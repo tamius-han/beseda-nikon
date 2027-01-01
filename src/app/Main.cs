@@ -166,7 +166,7 @@ public partial class Main : Node2D
 
 	public override void _Notification(int what)
 	{
-		if (what == NotificationWMCloseRequest) AskQuit();
+		if (what == NotificationWMCloseRequest) GetTree().Quit(); // the window's close button does not ask
 	}
 
 	public override void _ExitTree() => cam.Stop();
@@ -316,14 +316,16 @@ public partial class Main : Node2D
 		}
 		if (a == "af") TryAutofocus();
 		if (a == "center") point = look = whole / 2;
-		if (a is "in" or "out")
-		{
-			zoom = Math.Clamp(zoom + (a == "in" ? 1 : -1), 0, cam.ZoomWidths.Length > 0 ? cam.ZoomWidths.Length : 5);
-			cam.Commands.Enqueue(("zoom", [(uint)zoom]));
-			look = point;
-			headerArea = Vector2.Zero;
-			lastSent = -Vector2.One;
-		}
+		if (a is "in" or "out") Zoom(a == "in" ? 1 : -1);
+	}
+
+	void Zoom(int by)
+	{
+		zoom = Math.Clamp(zoom + by, 0, cam.ZoomWidths.Length > 0 ? cam.ZoomWidths.Length : 5);
+		cam.Commands.Enqueue(("zoom", [(uint)zoom]));
+		look = point;
+		headerArea = Vector2.Zero;
+		lastSent = -Vector2.One;
 	}
 
 	// Manual focus mode: R2 is off while setting positions, and elsewhere it asks
@@ -647,7 +649,7 @@ public partial class Main : Node2D
 		zebra.SetShaderParameter("clipping", side.Get("clipping", 0) == 1);
 		int font = Shrink < 1 ? Mathf.RoundToInt(side.Get("menuSizeDesktop", 16) / Shrink) : side.Get("menuSize", 26);
 		menu.Theme.DefaultFontSize = side.Theme.DefaultFontSize = font;
-		devices?.SetTextSize(Shrink < 1 ? font : 0);
+		devices?.SetTextSize(font);
 		// both menus widen and narrow with their text
 		menu.CustomMinimumSize = new Vector2(font * 15, 0);
 		menu.ResetSize();
@@ -762,7 +764,7 @@ public partial class Main : Node2D
 			!shared ? (corner < 2 ? free.Y : 60 + BarHeight)
 			: corner < 2 ? GetViewportRect().Size.Y - info.Block - 2 * gap - 100 : info.Block + 2 * gap + BarHeight);
 		info.Visible = !testing && !menu.Visible && side.Get("info", 1) == 1;
-		int textSize = side.Get("overlaySize", 32);
+		int textSize = Shrink < 1 ? Mathf.RoundToInt(side.Get("overlaySizeDesktop", 16) / Shrink) : side.Get("overlaySize", 32);
 		bool top = side.Get("overlayTop", 0) == 1;
 		info.Update(cam, zoom, rot, forced == null, textSize, top, side.Get("overlayPad", textSize / 2), cam.AeLocked);
 		if (top) info.Position += new Vector2(0, BarHeight);
@@ -872,6 +874,7 @@ public partial class Main : Node2D
 		var middle = zoom == 0 ? whole / 2
 			: digital ? (crop.GetCenter() * whole / tex)
 			: headerCenter.X > 0 ? headerCenter : ClampView(look);
+		(shownMiddle, shownCrop) = (middle, crop.Size);
 		var offset = (point - middle) / area;
 		box.Visible = Math.Abs(offset.X) <= 0.5f && Math.Abs(offset.Y) <= 0.5f;
 		// While panning, camera frames lag behind: place the box by where the view

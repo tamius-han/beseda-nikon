@@ -10,7 +10,6 @@ public partial class DeviceSelectionMenu : Control
 	public Device Selected { get; private set; }
 
 	int textSize = 26;  // of the button label and its checkmark
-	bool allText;       // desktop mode: the labels get this size too
 	DeviceScanner scanner;
 	Control usbList, singleList, multiList;
 	Node networkTemplate;
@@ -52,23 +51,25 @@ public partial class DeviceSelectionMenu : Control
 		check = ImageTexture.CreateFromImage(image);
 	}
 
-	// 0 = the sizes of the scene
+	// the menu text size: headings are twice as big, everything else is the same
 	public void SetTextSize(int size)
 	{
-		allText = size > 0;
-		textSize = allText ? size : 26;
-		buttonTemplate.AddThemeFontSizeOverride("font_size", textSize);
+		textSize = size;
+		buttonTemplate.AddThemeFontSizeOverride("font_size", size);
 		foreach (var path in new[] { "HBoxContainer/Label", "Label" })
-			Resize(GetNode<Label>("ScrollContainer/VBoxContainer/" + path), textSize * 5 / 4);
+			Resize(GetNode<Label>("ScrollContainer/VBoxContainer/" + path), size * 2);
 		MakeCheck();
 		built = "";
 		if (Visible) Rebuild(scanner.Latest);
 	}
 
-	void Resize(Label label, int size)
+	// LabelSettings win over theme overrides, so the size goes into a copy of them
+	static void Resize(Label label, int size)
 	{
-		if (allText) label.AddThemeFontSizeOverride("font_size", size);
-		else label.RemoveThemeFontSizeOverride("font_size");
+		if (label.LabelSettings is not { } shared) { label.AddThemeFontSizeOverride("font_size", size); return; }
+		var own = (LabelSettings)shared.Duplicate();
+		own.FontSize = size;
+		label.LabelSettings = own;
 	}
 
 	public override void _ExitTree()
