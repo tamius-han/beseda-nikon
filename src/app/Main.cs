@@ -103,7 +103,7 @@ public partial class Main : Node2D
 		side.SetBracketEnd = SetBracketEnd;
 		side.EndText = EndText;
 		side.BracketProblem = BracketProblem;
-		side.Changed = ApplySettings;
+		side.Changed = () => { ApplyDisplay(); ApplySettings(); };
 		guides = new GuideOverlay { Setting = side.Get, MouseFilter = Control.MouseFilterEnum.Ignore };
 		GetNode("UI").AddChild(guides);
 		GetNode("UI").MoveChild(guides, 0); // under everything else
@@ -140,6 +140,7 @@ public partial class Main : Node2D
 		GetNode("UI").MoveChild(devices, dialog.GetIndex()); // over everything but the dialogs
 		side.OpenDevices = OpenDevices;
 		if (mode != "menu") devices.Close();
+		SetupDisplay();
 		GetTree().AutoAcceptQuit = false; // ask first when the window is closed
 	}
 
@@ -644,8 +645,9 @@ public partial class Main : Node2D
 		zebra.SetShaderParameter("high", stripes ? side.Get("zebraHi", 95) / 100f : 2f);
 		zebra.SetShaderParameter("low", stripes ? side.Get("zebraLo", 5) / 100f : -1f);
 		zebra.SetShaderParameter("clipping", side.Get("clipping", 0) == 1);
-		int font = side.Get("menuSize", 26);
+		int font = Shrink < 1 ? Mathf.RoundToInt(side.Get("menuSizeDesktop", 16) / Shrink) : side.Get("menuSize", 26);
 		menu.Theme.DefaultFontSize = side.Theme.DefaultFontSize = font;
+		devices?.SetTextSize(Shrink < 1 ? font : 0);
 		// both menus widen and narrow with their text
 		menu.CustomMinimumSize = new Vector2(font * 15, 0);
 		menu.ResetSize();
@@ -703,6 +705,7 @@ public partial class Main : Node2D
 
 	public override void _Process(double delta)
 	{
+		UpdateBar();
 		if (settings.Visible) return;
 		if (devices.Visible) { hud.Visible = false; return; }
 		CheckView();
@@ -756,19 +759,20 @@ public partial class Main : Node2D
 		// it is drawn over the test results, so it is put away while they show
 		histogram.Visible = side.Get("histogram", 0) == 1 && !testing && resultsPage is not { Visible: true };
 		histogram.Position = new Vector2(corner % 2 == 0 ? free.X : 12,
-			!shared ? (corner < 2 ? free.Y : 60)
-			: corner < 2 ? GetViewportRect().Size.Y - info.Block - 2 * gap - 100 : info.Block + 2 * gap);
+			!shared ? (corner < 2 ? free.Y : 60 + BarHeight)
+			: corner < 2 ? GetViewportRect().Size.Y - info.Block - 2 * gap - 100 : info.Block + 2 * gap + BarHeight);
 		info.Visible = !testing && !menu.Visible && side.Get("info", 1) == 1;
 		int textSize = side.Get("overlaySize", 32);
 		bool top = side.Get("overlayTop", 0) == 1;
 		info.Update(cam, zoom, rot, forced == null, textSize, top, side.Get("overlayPad", textSize / 2), cam.AeLocked);
+		if (top) info.Position += new Vector2(0, BarHeight);
 		playing.TextSize = side.Theme.DefaultFontSize;
 		// clear of the info bar when that is at the bottom
 		playing.Bottom = info.Visible && !top ? info.Block + 2 * gap : 24;
 		playing.Update(cam.Stage);
 		UpdateExtras();
 		recording.TextSize = side.Theme.DefaultFontSize;
-		recording.Top = info.Visible && top ? info.Block + 2 * gap : 12;
+		recording.Top = info.Visible && top ? info.Block + 2 * gap + BarHeight : 12 + BarHeight;
 		recording.Update(cam.Recording);
 		var pan = menu.Visible || side.Visible ? Vector2.Zero : Input.GetVector("ui_left", "ui_right", "ui_up", "ui_down");
 		float Axis(Key minus, Key plus) => (Input.IsKeyPressed(plus) ? 1 : 0) - (Input.IsKeyPressed(minus) ? 1 : 0);
@@ -853,16 +857,17 @@ public partial class Main : Node2D
 		}
 		view.RegionEnabled = digital;
 		view.RegionRect = crop;
-		var screen = GetViewportRect().Size;
+		var screen = GetViewportRect().Size - new Vector2(0, BarHeight); // below the menu bar
+		var below = new Vector2(0, BarHeight);
 		bool sideways = Math.Abs(rot) == 90;
 		var turned = sideways ? new Vector2(crop.Size.Y, crop.Size.X) : crop.Size;
 		float scale = Math.Min(screen.X / turned.X, screen.Y / turned.Y);
 		// mirroring is meant as seen on screen; the scale works on the picture before it is turned
 		var flip = sideways ? new Vector2(Mirror.Y, Mirror.X) : Mirror;
-		view.Transform = Transform2D.Identity.Scaled(flip * scale).Rotated(Mathf.DegToRad(-rot)).Translated(screen / 2);
+		view.Transform = Transform2D.Identity.Scaled(flip * scale).Rotated(Mathf.DegToRad(-rot)).Translated(screen / 2 + below);
 		// guides and zones describe the whole frame, so they are hidden while magnified
 		pictureSize = turned * scale;
-		guides.Show(zoom == 0 && view.Visible ? new Rect2((screen - pictureSize) / 2, pictureSize) : null);
+		guides.Show(zoom == 0 && view.Visible ? new Rect2((screen - pictureSize) / 2 + below, pictureSize) : null);
 		// where the middle of the picture is, then the spot relative to it
 		var middle = zoom == 0 ? whole / 2
 			: digital ? (crop.GetCenter() * whole / tex)

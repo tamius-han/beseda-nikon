@@ -40,9 +40,10 @@ public partial class SettingsMenu : Control
             new("Flash sync speed", 0xD074), new("Flash shutter speed", 0xD075), new("Auto ISO flash limit", 0xD199) ])
     ];
 
-    static readonly string[] TabNames = [.. CameraTabs.Select(t => t.Tab), "UI display", "Controls"];
+    static readonly string[] TabNames = [.. CameraTabs.Select(t => t.Tab), "UI display", "Controls", "Program settings"];
     IEnumerable<Row> RowsOf(int index) => index < CameraTabs.Length ? CameraTabs[index].Rows
-        : index == CameraTabs.Length ? DisplayRows() : ControlRows();
+        : index == CameraTabs.Length ? DisplayRows()
+        : index == CameraTabs.Length + 1 ? ControlRows() : ProgramRows();
     Camera cam;
     VBoxContainer rows;
     Label title;

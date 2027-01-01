@@ -9,6 +9,8 @@ public partial class DeviceSelectionMenu : Control
 	public Func<bool> Blocked; // a dialog is up
 	public Device Selected { get; private set; }
 
+	int textSize = 26;  // of the button label and its checkmark
+	bool allText;       // desktop mode: the labels get this size too
 	DeviceScanner scanner;
 	Control usbList, singleList, multiList;
 	Node networkTemplate;
@@ -25,19 +27,48 @@ public partial class DeviceSelectionMenu : Control
 		singleList = GetNode<Control>(root + "device_list_single_network");
 		multiList = GetNode<Control>(root + "device_list_multi_networks");
 
+		// in the middle of the screen while the list is shorter than it
+		GetNode<Control>(root.TrimEnd('/')).SizeFlagsVertical = SizeFlags.Expand | SizeFlags.ShrinkCenter;
+
 		// the nodes in the scene serve as templates
 		buttonTemplate = (Button)usbList.GetNode<Button>("device_button").Duplicate();
 		networkTemplate = multiList.GetNode("wifi_network").Duplicate();
 		placeholder = (Label)usbList.GetNode<Label>("no_devices").Duplicate();
+		buttonTemplate.AddThemeFontSizeOverride("font_size", textSize);
+		buttonTemplate.ClipText = true; // a long name must not widen its column
 		Clear(usbList); Clear(singleList); Clear(multiList);
 
-		var image = new Image();
-		image.LoadSvgFromString("<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28'>"
-			+ "<path d='M4 15l7 7L24 7' fill='none' stroke='white' stroke-width='4'/></svg>");
-		check = ImageTexture.CreateFromImage(image);
+		MakeCheck();
 
 		scanner = new DeviceScanner();
 		Rebuild(scanner.Latest);
+	}
+
+	void MakeCheck()
+	{
+		var image = new Image();
+		image.LoadSvgFromString($"<svg xmlns='http://www.w3.org/2000/svg' width='{textSize}' height='{textSize}' viewBox='0 0 28 28'>"
+			+ "<path d='M3 15l8 8L25 5' fill='none' stroke='white' stroke-width='4'/></svg>");
+		check = ImageTexture.CreateFromImage(image);
+	}
+
+	// 0 = the sizes of the scene
+	public void SetTextSize(int size)
+	{
+		allText = size > 0;
+		textSize = allText ? size : 26;
+		buttonTemplate.AddThemeFontSizeOverride("font_size", textSize);
+		foreach (var path in new[] { "HBoxContainer/Label", "Label" })
+			Resize(GetNode<Label>("ScrollContainer/VBoxContainer/" + path), textSize * 5 / 4);
+		MakeCheck();
+		built = "";
+		if (Visible) Rebuild(scanner.Latest);
+	}
+
+	void Resize(Label label, int size)
+	{
+		if (allText) label.AddThemeFontSizeOverride("font_size", size);
+		else label.RemoveThemeFontSizeOverride("font_size");
 	}
 
 	public override void _ExitTree()
@@ -70,6 +101,11 @@ public partial class DeviceSelectionMenu : Control
 	public override void _Process(double delta)
 	{
 		if (!Visible) return;
+		// at most 720 px wide, in the middle
+		var scroll = GetNode<Control>("ScrollContainer");
+		float half = Math.Min(Size.X, 720 / Main.Shrink) / 2;
+		(scroll.AnchorLeft, scroll.AnchorRight, scroll.OffsetLeft, scroll.OffsetRight) = (0.5f, 0.5f, -half, half);
+
 		var scan = scanner.Latest;
 		var signature = string.Join("|", scan.Usb.Concat(scan.Network).Select(d => d.Key + d.Name))
 			+ string.Join("|", scan.Links.Select(l => l.Id + l.Name)) + string.Join("|", scan.Errors.Values) + scan.Done;
@@ -112,9 +148,21 @@ public partial class DeviceSelectionMenu : Control
 		{
 			var row = (Control)networkTemplate.Duplicate();
 			multiList.AddChild(row);
+			row.AddThemeConstantOverride("separation", 24);
+			// two columns of the same width
+			foreach (var column in new[] { "VBoxContainer", "network_devices" })
+			{
+				var c = row.GetNode<Control>(column);
+				c.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+				c.SizeFlagsStretchRatio = 1;
+				c.CustomMinimumSize = Vector2.Zero;
+			}
 			var name = row.GetNode<Label>("VBoxContainer/wifi_network_name");
 			name.Text = link.Name;
-			name.CustomMinimumSize = new Vector2(280, ButtonHeight);
+			Resize(name, textSize);
+			name.CustomMinimumSize = new Vector2(0, ButtonHeight);
+			name.HorizontalAlignment = HorizontalAlignment.Right;
+			name.AutowrapMode = TextServer.AutowrapMode.WordSmart;
 			Fill(row.GetNode<Control>("network_devices"), network.Where(d => d.Link == link.Id).ToList(),
 				scan.Errors.GetValueOrDefault(link.Id, searching));
 		}
@@ -129,6 +177,7 @@ public partial class DeviceSelectionMenu : Control
 		{
 			var label = (Label)placeholder.Duplicate();
 			label.Text = empty;
+			Resize(label, textSize);
 			label.Visible = true;
 			label.CustomMinimumSize = new Vector2(0, ButtonHeight);
 			label.VerticalAlignment = VerticalAlignment.Center;

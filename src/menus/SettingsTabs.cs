@@ -39,7 +39,9 @@ public partial class SettingsMenu
         // until changed, the padding follows half the font size
         yield return Setting("Overlay padding", "overlayPad", App.Get("overlaySize", 32) / 2, Span(0, 200, 2));
         yield return Setting("Overlay text", "overlaySize", 32, Span(16, 64, 2));
-        yield return Setting("Menu text", "menuSize", 26, Span(16, 48, 2));
+        // desktop mode has its own size, shown as it appears on screen
+        yield return Main.Shrink < 1 ? Setting("Menu text", "menuSizeDesktop", 16, Span(10, 48, 2))
+            : Setting("Menu text", "menuSize", 26, Span(10, 48, 2));
         yield return Named("Histogram position", "histogramCorner", 0, ["Bottom right", "Bottom left", "Top right", "Top left"]);
         yield return new Row("Log camera values", 0) { Run = () => App.Dump?.Invoke() };
 
@@ -72,6 +74,13 @@ public partial class SettingsMenu
             }
             yield return Named("Colour", key + "Colour", zone.Colour, GuideOverlay.Palette.Select(c => c.Name).ToArray());
         }
+    }
+
+    IEnumerable<Row> ProgramRows()
+    {
+        yield return Header("Window");
+        yield return Named("Launch in full screen", "fullscreen", 2, ["Yes", "No", "Autodetect"]);
+        yield return Named("Use desktop mode", "desktop", 2, ["No", "Yes", "Autodetect"]);
     }
 
     IEnumerable<Row> ControlRows()
