@@ -88,7 +88,10 @@ public partial class Camera
         {
             if (LensPosition < 0 || Math.Abs(goal - LensPosition) >= 10)
             {
-                MoveTo(goal);
+                bool fromLast = FromLast;
+                if (FastApproach(goal)) FromLast = true; // referenced already: only the rest is left
+                try { MoveTo(goal); }
+                finally { FromLast = fromLast; }
                 Message = "";
             }
         }
