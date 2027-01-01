@@ -7,39 +7,58 @@ public partial class Main
     TextureRect ghost;
     FileDialog ghostFile;
     LevelOverlay level;
+    // the ghost image is for this session only
+    string ghostName = "", pendingName = "";
+    bool ghostOn;
 
     void SetupExtras()
     {
         var ui = GetNode("UI");
         ui.AddChild(ghost = new TextureRect { Visible = false, ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
-            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, Modulate = new Color(1, 1, 1, 0.4f), MouseFilter = Control.MouseFilterEnum.Ignore });
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, MouseFilter = Control.MouseFilterEnum.Ignore });
         ui.MoveChild(ghost, 0);
         ui.AddChild(level = new LevelOverlay());
         ui.MoveChild(level, 1);
         ui.AddChild(ghostFile = new FileDialog { FileMode = FileDialog.FileModeEnum.OpenFile, Access = FileDialog.AccessEnum.Filesystem,
             Size = new Vector2I(900, 600), Filters = ["*.jpg,*.jpeg,*.png ; Images"] });
-        ghostFile.FileSelected += file => ShowGhost(Image.LoadFromFile(file));
-        menu.Ghost = choice =>
+        ghostFile.FileSelected += file => { ShowGhost(Image.LoadFromFile(file), file.GetFile()); side.ShowGhostPage(); };
+        ghostFile.Canceled += side.ShowGhostPage;
+        side.GhostName = () => ghost.Texture == null ? "" : ghostName;
+        side.GhostOn = () => ghostOn;
+        side.GhostToggle = () => ghostOn = !ghostOn;
+        side.GhostSelect = () =>
         {
-            menu.Toggle();
-            if (choice == 0) ghost.Texture = null;
-            else if (choice == 1)
+            side.Toggle();
+            dialog.Choose("Select image source", "This device", "Camera gallery", () =>
             {
                 if (System.IO.Directory.Exists(cam.SaveTo)) ghostFile.CurrentDir = cam.SaveTo;
-                ghostFile.PopupCentered();
-            }
-            else
+                // a moment later, so that a second copy of the press does not reach the picker
+                GetTree().CreateTimer(0.3).Timeout += () => ghostFile.PopupCentered();
+            }, () =>
             {
-                gallery.Pick = handle => cam.Commands.Enqueue(("ghost", [handle]));
                 OpenGallery();
-            }
+                gallery.Pick = (handle, name) =>
+                {
+                    pendingName = name;
+                    cam.Commands.Enqueue(("ghost", [handle]));
+                };
+            });
         };
     }
 
-    void ShowGhost(Image img)
+    void ShowGhost(Image img, string name)
     {
-        if (img != null && !img.IsEmpty()) ghost.Texture = ImageTexture.CreateFromImage(img);
-        else cam.Message = "could not load the ghost image";
+        if (img == null || img.IsEmpty()) { cam.Message = "could not load the ghost image"; return; }
+        ghost.Texture = ImageTexture.CreateFromImage(img);
+        ghostName = name;
+        ghostOn = true;
+    }
+
+    void ClearGhost()
+    {
+        ghost.Texture = null;
+        ghostOn = false;
+        side.ShowGhostPage();
     }
 
     void UpdateExtras()
@@ -48,9 +67,11 @@ public partial class Main
         {
             cam.GhostJpeg = null;
             var img = new Image();
-            ShowGhost(img.LoadJpgFromBuffer(jpeg) == Error.Ok ? img : null);
+            ShowGhost(img.LoadJpgFromBuffer(jpeg) == Error.Ok ? img : null, pendingName);
+            if (side.Visible && side.OnGhostPage) side.ShowGhostPage();
         }
-        ghost.Visible = ghost.Texture != null && zoom == 0 && !gallery.Visible;
+        ghost.Modulate = new Color(1, 1, 1, side.Get("ghostOpacity", 40) / 100f);
+        ghost.Visible = ghostOn && ghost.Texture != null && zoom == 0 && !gallery.Visible;
         ghost.Size = pictureSize;
         ghost.Position = (GetViewportRect().Size - pictureSize) / 2;
         cam.WantLevel = level.Visible = side.Get("level", 0) == 1 && !gallery.Visible;
