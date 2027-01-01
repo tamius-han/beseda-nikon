@@ -358,6 +358,7 @@ public partial class FocusMarks : Control
     // the options stay where they are
     public void Avoid(Rect2? box)
     {
+        HideTop(box);
         var panels = GetNode<Control>("Panels");
         var size = panels.GetCombinedMinimumSize();
         var usual = new Rect2(12, 200, size);
@@ -400,9 +401,21 @@ public partial class FocusMarks : Control
         DrawColoredPolygon(new[] { new Vector2(at, y + 6), new Vector2(at - 9, y + 22), new Vector2(at + 9, y + 22) }, new Color(1, 0.8f, 0));
     }
 
+    bool topHidden;
+
+    // the heading, button hints and focus bar make way for a focus square underneath them
+    void HideTop(Rect2? box)
+    {
+        bool under = box is { } b && b.Position.Y < 175; // the bar ends just above this
+        if (under == topHidden) return;
+        topHidden = under;
+        GetNode<Control>("Title").Visible = GetNode<Control>("Prompts").Visible = !under;
+        QueueRedraw();
+    }
+
     public override void _Draw()
     {
-        DrawBar();
+        if (!topHidden) DrawBar();
         for (int i = 0; i < Math.Min(screen.Length, Marks.Count); i++)
         {
             if (screen[i] is not { } at) continue;
