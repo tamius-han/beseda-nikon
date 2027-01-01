@@ -1,0 +1,98 @@
+[gd_scene format=3 uid="uid://jch1m4ed3nju"]
+
+[ext_resource type="LabelSettings" uid="uid://d0ldklu7tfukj" path="res://fonts/styles/segment_heading_big.tres" id="1_yy7f2"]
+[ext_resource type="LabelSettings" uid="uid://cab6ffgcoabko" path="res://fonts/styles/list_empty_placeholder.tres" id="2_wkr17"]
+[ext_resource type="FontFile" uid="uid://cxx4oienfrv3v" path="res://fonts/Archivo_Narrow/ArchivoNarrow-VariableFont_wght.ttf" id="3_lf8ms"]
+[ext_resource type="LabelSettings" uid="uid://5tndatcvwbep" path="res://fonts/styles/text_accent.tres" id="4_2wipi"]
+
+[node name="Node2D" type="Node2D" unique_id=495990555]
+
+[node name="ScrollContainer" type="ScrollContainer" parent="." unique_id=1628207593]
+offset_right = 618.0
+offset_bottom = 246.0
+
+[node name="VBoxContainer" type="VBoxContainer" parent="ScrollContainer" unique_id=55388141]
+layout_mode = 2
+
+[node name="HBoxContainer" type="HBoxContainer" parent="ScrollContainer/VBoxContainer" unique_id=1187470440]
+layout_mode = 2
+alignment = 1
+
+[node name="Label" type="Label" parent="ScrollContainer/VBoxContainer/HBoxContainer" unique_id=1183940456]
+layout_mode = 2
+text = " USB devices "
+label_settings = ExtResource("1_yy7f2")
+horizontal_alignment = 1
+
+[node name="usb_device_list" type="VBoxContainer" parent="ScrollContainer/VBoxContainer" unique_id=1084156568]
+layout_mode = 2
+
+[node name="no_devices" type="Label" parent="ScrollContainer/VBoxContainer/usb_device_list" unique_id=67026247]
+layout_mode = 2
+text = "(no devices detected)"
+label_settings = ExtResource("2_wkr17")
+horizontal_alignment = 1
+
+[node name="device_button" type="MenuButton" parent="ScrollContainer/VBoxContainer/usb_device_list" unique_id=1914723414]
+layout_mode = 2
+theme_override_fonts/font = ExtResource("3_lf8ms")
+text = "[device name]"
+
+[node name="Segment spacing label" type="Label" parent="ScrollContainer/VBoxContainer" unique_id=1950261305]
+layout_mode = 2
+
+[node name="Label" type="Label" parent="ScrollContainer/VBoxContainer" unique_id=16119241]
+layout_mode = 2
+text = "Network devices"
+label_settings = ExtResource("1_yy7f2")
+horizontal_alignment = 1
+
+[node name="device_list_single_network" type="VBoxContainer" parent="ScrollContainer/VBoxContainer" unique_id=1697486691]
+layout_mode = 2
+
+[node name="no_devices" type="Label" parent="ScrollContainer/VBoxContainer/device_list_single_network" unique_id=1017344359]
+layout_mode = 2
+text = "(searching; no devices detected yet)"
+label_settings = ExtResource("2_wkr17")
+horizontal_alignment = 1
+
+[node name="device_button" type="MenuButton" parent="ScrollContainer/VBoxContainer/device_list_single_network" unique_id=1806230695]
+layout_mode = 2
+theme_override_fonts/font = ExtResource("3_lf8ms")
+text = "[device name]"
+
+[node name="device_list_multi_networks" type="VBoxContainer" parent="ScrollContainer/VBoxContainer" unique_id=662631365]
+layout_mode = 2
+
+[node name="wifi_network" type="HBoxContainer" parent="ScrollContainer/VBoxContainer/device_list_multi_networks" unique_id=1204127469]
+layout_mode = 2
+size_flags_horizontal = 17
+size_flags_vertical = 17
+alignment = 1
+
+[node name="VBoxContainer" type="VBoxContainer" parent="ScrollContainer/VBoxContainer/device_list_multi_networks/wifi_network" unique_id=933728638]
+layout_mode = 2
+alignment = 1
+
+[node name="wifi_network_name" type="Label" parent="ScrollContainer/VBoxContainer/device_list_multi_networks/wifi_network/VBoxContainer" unique_id=1056183676]
+custom_minimum_size = Vector2(0, 16)
+layout_mode = 2
+size_flags_vertical = 20
+text = "wifi_network_name"
+label_settings = ExtResource("4_2wipi")
+horizontal_alignment = 2
+
+[node name="network_devices" type="VBoxContainer" parent="ScrollContainer/VBoxContainer/device_list_multi_networks/wifi_network" unique_id=81385797]
+layout_mode = 2
+
+[node name="no_devices" type="Label" parent="ScrollContainer/VBoxContainer/device_list_multi_networks/wifi_network/network_devices" unique_id=1474974360]
+visible = false
+layout_mode = 2
+text = "(searching; no devices detected yet)"
+label_settings = ExtResource("2_wkr17")
+horizontal_alignment = 1
+
+[node name="device_button" type="MenuButton" parent="ScrollContainer/VBoxContainer/device_list_multi_networks/wifi_network/network_devices" unique_id=1424450152]
+layout_mode = 2
+theme_override_fonts/font = ExtResource("3_lf8ms")
+text = "[device name]"

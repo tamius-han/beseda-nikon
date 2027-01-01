@@ -1,0 +1,7 @@
+[gd_resource type="LabelSettings" format=3 uid="uid://5tndatcvwbep"]
+
+[ext_resource type="FontFile" uid="uid://cxx4oienfrv3v" path="res://fonts/Archivo_Narrow/ArchivoNarrow-VariableFont_wght.ttf" id="1_t1aev"]
+
+[resource]
+font = ExtResource("1_t1aev")
+font_color = Color(0.97180265, 0.7211063, 0.2178902, 1)
