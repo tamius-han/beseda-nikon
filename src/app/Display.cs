@@ -5,7 +5,7 @@ using System;
 public partial class Main
 {
 	// how much smaller everything is drawn in desktop mode: 26 px menu text becomes 16
-	const float DesktopScale = 1;// 16f / 26;
+	const float DesktopScale = 16f / 26;
 	public static float Shrink { get; private set; } = 1;
 	float systemScale = 1;
 
@@ -13,23 +13,30 @@ public partial class Main
 	bool desktopUi;
 	bool? fullScreen;
 
+	BottomBar bottomBar;
+	float BottomHeight => bottomBar.Visible ? bottomBar.Size.Y : 0;
 	float BarHeight => desktopUi ? menuBar.Size.Y : 0;
 
 	void SetupDisplay()
 	{
-		GD.Print("UI revision 5"); // tells an old build from a new one
+		GD.Print("UI revision 8"); // tells an old build from a new one
 		var ui = GetNode("UI");
 		menuBar = new PanelContainer { Theme = side.Theme };
 		menuBar.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.TopWide);
 		menuBar.AddThemeStyleboxOverride("panel", new StyleBoxFlat { BgColor = new Color(0.12f, 0.12f, 0.12f) });
 		var row = new HBoxContainer();
 		menuBar.AddChild(row);
-		foreach (var name in new[] { "Camera", "View", "Gallery", "Settings" })
+		foreach (var name in new[] { "View", "Gallery", "Settings", "Ghost image" })
 		{
 			var b = new Button { Text = name, Flat = true, FocusMode = Control.FocusModeEnum.None };
-			b.Pressed += () => FromBar(name);
+			if (name == "Ghost image") b.Pressed += () => bottomBar.OpenBelow(name,
+				new(["Off", "From file...", "From camera..."], 0, i => menu.Ghost(i)), b.GetGlobalRect());
+			else b.Pressed += () => { bottomBar.CloseList(); FromBar(name); };
 			row.AddChild(b);
 		}
+		bottomBar = BottomBar.Create(menu, cam, side.Theme);
+		ui.AddChild(bottomBar);
+		ui.MoveChild(bottomBar, dialog.GetIndex());
 		ui.AddChild(menuBar); // over the settings screen, so it can be closed from here
 		ApplyDisplay();
 		ApplySettings(); // text sizes depend on the mode
@@ -79,6 +86,10 @@ public partial class Main
 		UpdateScale();
 		menuBar.Visible = desktopUi && !devices.Visible;
 		settings.OffsetTop = menuBar.Visible ? menuBar.Size.Y : 0;
+		bool controls = menuBar.Visible && !settings.Visible && !gallery.Visible && !testing;
+		if (!controls) bottomBar.CloseList();
+		bottomBar.Visible = controls;
+		if (desktopUi && menu.Visible) menu.Toggle(); // the bar takes its place
 	}
 
 	void FromBar(string name)
@@ -88,13 +99,7 @@ public partial class Main
 		if (wasGallery) { gallery.Close(); LeftGallery(); }
 		if (wasSettings) settings.Hide();
 		if (name == "Gallery" && wasGallery || name == "Settings" && wasSettings) return;
-		if (name == "Camera")
-		{
-			if (marks.Visible) { marks.ToggleOptions(); return; }
-			if (side.Visible) side.Toggle();
-			menu.Toggle();
-		}
-		else if (name == "View")
+		if (name == "View")
 		{
 			if (marks.Visible) return;
 			if (menu.Visible) menu.Toggle();
@@ -107,19 +112,5 @@ public partial class Main
 			if (side.Visible) side.Toggle();
 			settings.Open();
 		}
-	}
-
-	// the gallery with a mouse: wheel to browse, double click to open, right click to go back
-	public override void _Input(InputEvent e)
-	{
-		if (!desktopUi || !gallery.Visible || dialog.Visible || e is not InputEventMouseButton { Pressed: true } m
-			|| m.Position.Y <= BarHeight) return;
-		if (m.ButtonIndex == MouseButton.WheelUp) gallery.Flip(-1);
-		else if (m.ButtonIndex == MouseButton.WheelDown) gallery.Flip(1);
-		else if (m.ButtonIndex == MouseButton.Right) gallery.Back();
-		else if (m.ButtonIndex == MouseButton.Left && m.DoubleClick) gallery.Accept();
-		else return;
-		GetViewport().SetInputAsHandled();
-		if (!gallery.Visible) LeftGallery();
 	}
 }

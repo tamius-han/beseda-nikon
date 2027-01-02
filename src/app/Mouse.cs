@@ -27,6 +27,7 @@ public partial class Main
 	// closes whatever is open on top of the live view; false if there was nothing
 	bool CloseAll()
 	{
+		if (bottomBar.ListOpen) { bottomBar.CloseList(); return true; }
 		bool any = false;
 		if (dialog.Visible) { dialog.Hide(); return true; }
 		if (devices.Visible)
@@ -58,6 +59,11 @@ public partial class Main
 		if (settings.Visible || devices.Visible || dialog.Visible || resultsPage is { Visible: true }) return false;
 		if (BarHeight > 0 && m.Position.Y <= BarHeight) return false;
 		var button = m.ButtonIndex;
+		if (bottomBar.Visible)
+		{
+			if (Over(bottomBar, m.Position)) return false;
+			if (bottomBar.ListOpen && button is MouseButton.Left or MouseButton.Right) { bottomBar.CloseList(); return true; }
+		}
 		if (gallery.Visible)
 		{
 			if (button == MouseButton.WheelUp) gallery.Flip(-1);

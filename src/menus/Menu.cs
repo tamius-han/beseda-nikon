@@ -96,8 +96,43 @@ public partial class Menu : PanelContainer
 		else picker.Close();
 	}
 
+	// the same controls for the desktop bar
+	public static int Count => Rows.Length;
+	public static string Title(int i) => i switch { 2 => "Exp. time", 3 => "Exp. comp.", _ => Rows[i].name };
+	public string Text(int i) => Show(Code(i));
+	public bool Enabled(int i) => cam.Editable(Code(i));
+
+	// up = the larger number, whichever way the camera lists them
+	public void ChangeValue(int i, int by)
+	{
+		if (Rows[i].code == 0xD100 && cam.Props.TryGetValue(Code(i), out var p) && p.Values.Length > 1)
+		{
+			static double Seconds(uint v) => (double)(v >> 16) / Math.Max(1, v & 0xFFFF);
+			if (Seconds(p.Values[0]) > Seconds(p.Values[1])) by = -by;
+		}
+		(int keep, row) = (row, i);
+		Change(by);
+		row = keep;
+	}
+
+	// auto where there is one, else AF-S and auto area
+	public void ResetValue(int i)
+	{
+		var code = Code(i);
+		if (!cam.Editable(code) && Rows[i].code is not (0x5007 or 0xD100)) return;
+		uint? plain = Rows[i].code == 0xD061 ? 0u : Rows[i].code == Camera.AfArea ? 0x8011u : null;
+		if (plain is { } v)
+		{
+			if (cam.Props.TryGetValue(code, out var p) && p.Values.Contains(v)) cam.Set(code, v);
+			return;
+		}
+		(int keep, row) = (row, i);
+		Auto();
+		row = keep;
+	}
+
 	// null when the row has nothing to choose from right now
-	Choices ValuesOf(int index)
+	public Choices ValuesOf(int index)
 	{
 		if (index >= Rows.Length) return null;
 		var code = Code(index);

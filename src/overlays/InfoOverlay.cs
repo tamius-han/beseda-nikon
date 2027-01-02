@@ -17,7 +17,7 @@ public partial class InfoOverlay : RichTextLabel
     }
 
     // Height of the text plus the meter, for keeping other things clear of it
-    public float Block => Size.Y + size * 1.4f;
+    public float Block => Visible ? Size.Y + size * 1.4f : 0;
 
     public static string ModeName(uint mode) => mode switch { 1 => "M", 2 => "P", 3 => "A", 4 => "S", 0x8010 => "AUTO", _ => "?" };
 
@@ -73,7 +73,7 @@ public partial class InfoOverlay : RichTextLabel
         meter.DrawTextureRect(icon, new Rect2(-half - size * 1.6f, y - size * 0.8f, size, size), false);
         var label = new Vector2(half + size * 0.6f, y);
         var text = $"{ev:+0.0;-0.0;0.0}";
-        meter.DrawStringOutline(ThemeDB.FallbackFont, label, text, fontSize: size, size: 8, modulate: Colors.Black);
-        meter.DrawString(ThemeDB.FallbackFont, label, text, fontSize: size);
+        meter.DrawStringOutline(GetThemeDefaultFont(), label, text, fontSize: size, size: 8, modulate: Colors.Black);
+        meter.DrawString(GetThemeDefaultFont(), label, text, fontSize: size);
     }
 }

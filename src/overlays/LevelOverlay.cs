@@ -18,7 +18,7 @@ public partial class LevelOverlay : Control
     {
         var centre = Size / 2;
         float s = Size.Y * 0.18f;
-        var font = ThemeDB.FallbackFont;
+        var font = GetThemeDefaultFont();
         if (angles is not { } a)
         {
             DrawString(font, centre + new Vector2(-70, s + 30), "no level data", fontSize: 24);

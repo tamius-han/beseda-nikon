@@ -259,6 +259,7 @@ public partial class Main : Node2D
 		if (a == "menu")
 		{
 			if (marks.Visible) { if (!stacking) marks.ToggleOptions(); return; } // L2: position options
+			if (desktopUi) return; // the controls are in the bottom bar
 			if (side.Visible) side.Toggle();
 			menu.Toggle();
 			return;
@@ -618,7 +619,7 @@ public partial class Main : Node2D
 		// the progress screen says it all; only a lost camera is still worth a line
 		hud.Visible = text != "" && !(testing && stacking && cam.Status == "");
 		hud.Size = Vector2.Zero; // shrink to the text
-		hud.Position = new Vector2((GetViewportRect().Size.X - hud.Size.X) / 2, marks.Visible || testing ? GetViewportRect().Size.Y - 170 : 80);
+		hud.Position = new Vector2((GetViewportRect().Size.X - hud.Size.X) / 2, marks.Visible || testing ? GetViewportRect().Size.Y - 170 - BottomHeight : 80);
 		stop.Visible = stacking && !testing && !gallery.Visible && !dialog.Visible;
 		if (stop.Visible)
 		{
@@ -752,7 +753,7 @@ public partial class Main : Node2D
 		if (side.Visible && !dialog.Visible) side.Step(delta);
 		if (marks.Visible && !dialog.Visible && !stacking) marks.Step(delta);
 		if (stacking && !cam.Stacking) FinishStack();
-		var free = GetViewportRect().Size - new Vector2(256 + 12, 100 + 12);
+		var free = GetViewportRect().Size - new Vector2(256 + 12, 100 + 12 + BottomHeight);
 		int corner = side.Get("histogramCorner", 0);
 		// on the same edge as the info bar, step past it
 		bool shared = side.Get("info", 1) == 1 && (corner >= 2) == (side.Get("overlayTop", 0) == 1);
@@ -762,15 +763,15 @@ public partial class Main : Node2D
 		histogram.Visible = side.Get("histogram", 0) == 1 && !testing && resultsPage is not { Visible: true };
 		histogram.Position = new Vector2(corner % 2 == 0 ? free.X : 12,
 			!shared ? (corner < 2 ? free.Y : 60 + BarHeight)
-			: corner < 2 ? GetViewportRect().Size.Y - info.Block - 2 * gap - 100 : info.Block + 2 * gap + BarHeight);
-		info.Visible = !testing && !menu.Visible && side.Get("info", 1) == 1;
+			: corner < 2 ? GetViewportRect().Size.Y - info.Block - 2 * gap - 100 - BottomHeight : info.Block + 2 * gap + BarHeight);
+		info.Visible = !desktopUi && !testing && !menu.Visible && side.Get("info", 1) == 1;
 		int textSize = Shrink < 1 ? Mathf.RoundToInt(side.Get("overlaySizeDesktop", 16) / Shrink) : side.Get("overlaySize", 32);
 		bool top = side.Get("overlayTop", 0) == 1;
 		info.Update(cam, zoom, rot, forced == null, textSize, top, side.Get("overlayPad", textSize / 2), cam.AeLocked);
 		if (top) info.Position += new Vector2(0, BarHeight);
 		playing.TextSize = side.Theme.DefaultFontSize;
 		// clear of the info bar when that is at the bottom
-		playing.Bottom = info.Visible && !top ? info.Block + 2 * gap : 24;
+		playing.Bottom = info.Visible && !top ? info.Block + 2 * gap : 24 + BottomHeight;
 		playing.Update(cam.Stage);
 		UpdateExtras();
 		recording.TextSize = side.Theme.DefaultFontSize;
@@ -859,7 +860,7 @@ public partial class Main : Node2D
 		}
 		view.RegionEnabled = digital;
 		view.RegionRect = crop;
-		var screen = GetViewportRect().Size - new Vector2(0, BarHeight); // below the menu bar
+		var screen = GetViewportRect().Size - new Vector2(0, BarHeight + BottomHeight); // between the bars
 		var below = new Vector2(0, BarHeight);
 		bool sideways = Math.Abs(rot) == 90;
 		var turned = sideways ? new Vector2(crop.Size.Y, crop.Size.X) : crop.Size;

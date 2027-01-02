@@ -28,7 +28,7 @@ public partial class RecordOverlay : Control
     public override void _Draw()
     {
         if (state == null) return;
-        var font = ThemeDB.FallbackFont;
+        var font = GetThemeDefaultFont();
         int size = TextSize;
         float pad = size * 0.5f, width = size * 8.5f, line = size * 1.35f;
         var box = new Rect2(Size.X - width - 12, Top, width, 3 * line + 2 * pad);

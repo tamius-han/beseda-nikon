@@ -127,6 +127,16 @@ public partial class ValuePicker : PanelContainer
         return box;
     }
 
+    // over or under a button of a bar
+    public void Place(Rect2 from, bool above)
+    {
+        if (!IsOpen) return;
+        CustomMinimumSize = new Vector2(GetThemeDefaultFontSize() * 9, 0);
+        var screen = GetViewportRect().Size;
+        Position = new Vector2(Math.Clamp(from.Position.X, 0, Math.Max(0, screen.X - Size.X)),
+            above ? Math.Max(0, from.Position.Y - Size.Y - 4) : from.End.Y + 4);
+    }
+
     // right of the menu, level with its row; on the left if there is no room
     public void Beside(Rect2 menu, float rowTop)
     {

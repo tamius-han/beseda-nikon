@@ -32,7 +32,7 @@ public partial class PlayOverlay : Control
     public override void _Draw()
     {
         if (stage == null) return;
-        var font = ThemeDB.FallbackFont;
+        var font = GetThemeDefaultFont();
         int size = TextSize;
         float pad = size * 0.5f, width = Math.Min(size * 22, Size.X - 24), height = size * 6.6f;
         var box = new Rect2((Size.X - width) / 2, Size.Y - Bottom - height, width, height);
