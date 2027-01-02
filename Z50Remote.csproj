@@ -3,4 +3,8 @@
     <TargetFramework>net10.0</TargetFramework>
     <EnableDynamicLoading>true</EnableDynamicLoading>
   </PropertyGroup>
+  <!-- Windows libraries, put next to the assemblies (exports and editor runs) -->
+  <ItemGroup Condition="'$(GodotTargetPlatform)' == 'windows' Or '$(RuntimeIdentifier)' == 'win-x64'">
+    <None Include="lib/win64/*.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>
