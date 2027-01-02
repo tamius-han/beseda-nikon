@@ -44,20 +44,23 @@ public partial class FocusPad : Control
 	public void Place(Rect2 area, float unit, float longest)
 	{
 		tall = area.Size.X > area.Size.Y;
-		float side = unit * 2.6f, gap = unit / 2, thick = side * 2 + gap * 3;
+		float side = unit * 2.6f, large = unit * 3.4f, gap = unit / 2, thick = side + large + gap * 3; // large = the buttons
 		Position = tall ? new Vector2(area.End.X - thick, area.Position.Y) : new Vector2(area.Position.X, area.End.Y - thick);
 		Size = tall ? new Vector2(thick, area.Size.Y) : new Vector2(area.Size.X, thick);
 		float along = tall ? Size.Y : Size.X, length = Math.Min(along - gap * 2, longest), from = (along - length) / 2;
 		// the buttons left of an upright slider, above a lying one
-		slider = tall ? new Rect2(side + gap * 2, from, side, length) : new Rect2(from, side + gap * 2, length, side);
+		slider = tall ? new Rect2(large + gap * 2, from, side, length) : new Rect2(from, large + gap * 2, length, side);
 		// a quarter of a button between them; smaller buttons if they would not fit
-		float round = Math.Min(side, (along - gap * 2) / (buttons.Length * 1.25f - 0.25f));
+		float round = Math.Min(large, (along - gap * 2) / (buttons.Length * 1.25f - 0.25f));
 		float start = (along - round * (buttons.Length * 1.25f - 0.25f)) / 2;
 		for (int i = 0; i < buttons.Length; i++)
 		{
-			float at = start + i * round * 1.25f, beside = gap + (side - round) / 2;
+			float at = start + i * round * 1.25f, beside = gap + (large - round) / 2;
 			buttons[i].Position = tall ? new Vector2(beside, at) : new Vector2(at, beside);
 			buttons[i].Size = new Vector2(round, round);
+			// room between the chevrons and the rim
+			foreach (var state in new[] { "normal", "hover", "pressed" })
+				((StyleBoxFlat)buttons[i].GetThemeStylebox(state)).SetContentMarginAll(round * 0.18f);
 		}
 		if (iconsTall != tall)
 		{
@@ -72,7 +75,7 @@ public partial class FocusPad : Control
 	{
 		int turn = tall ? (far ? 0 : 180) : (far ? 270 : 90);
 		var paths = string.Concat(Enumerable.Range(0, count).Select(i =>
-			$"<path d='M12 {48 + i * 18 - (count - 1) * 9}l20 -20l20 20'/>"));
+			$"<path d='M14 {39 + i * 14 - (count - 1) * 7}l18 -14l18 14'/>"));
 		var image = new Image();
 		image.LoadSvgFromString("<svg xmlns='http://www.w3.org/2000/svg' width='64' height='64'>"
 			+ $"<g transform='rotate({turn} 32 32)' fill='none' stroke='white' stroke-width='6'>{paths}</g></svg>", 2);
