@@ -86,7 +86,7 @@ public partial class Camera
 		if (mode != "scan")
 		{
 			// Wi-Fi is the next thing to try; if that fails too, say what was wrong with USB
-			try { return new Usb(); }
+			try { return Wpd.OpenCamera(); }
 			catch (Exception usb) when (mode == "auto")
 			{
 				Status = "Looking on the network...";

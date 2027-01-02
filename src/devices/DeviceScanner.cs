@@ -44,9 +44,12 @@ public class DeviceScanner
 		var usb = Usb.List().Select(u => new Device($"usb:{u.Bus}:{u.Address}", "Nikon Z50", null,
 			() =>
 			{
-				try { return new Usb(u.Bus, u.Address); }
-				catch (System.IO.IOException) { return new Usb(); } // plugged in again: new address
+				try { return Wpd.OpenCamera(u.Bus, u.Address); }
+				catch (System.IO.IOException) { return Wpd.OpenCamera(); } // plugged in again: new address
 			})).ToArray();
+		// cameras that Windows' driver holds; libusb sees those too but may not open them
+		var windows = Wpd.List().Select(id => new Device("wpd:" + id, "Nikon Z50", null, () => new Wpd(id))).ToArray();
+		if (windows.Length > 0) usb = windows;
 		var links = Link.List();
 		var errors = new Dictionary<string, string>();
 
