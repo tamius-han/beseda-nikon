@@ -17,7 +17,7 @@ public partial class SideMenu : HBoxContainer
     public Action Dump, Changed, OpenGallery, SetPositions, Generate, Shoot, Play, Bracket;
     public Action<int, bool> TestFocus; // repetitions, try every pause
     public Action StepTest;
-    public Action<int[]> ManualTest;    // pause after each move for every speed, fastest first
+    public Action OpenManual;    // pause after each move for every speed, fastest first
     public Action<bool> SetBracketEnd;
     public Action<Action> ConfirmManual; // warns, then runs the action if accepted
     public Func<bool, string> EndText;
@@ -334,20 +334,8 @@ public partial class SideMenu : HBoxContainer
             items.Add(new("Short", () => "", d => { if (d > 0) TestFocus(5, false); }));
             items.Add(new("Full", () => "", d => { if (d > 0) TestFocus(10, false); }));
             items.Add(new("Fullest", () => "", d => { if (d > 0) TestFocus(10, true); }));
-            items.Add(Link("Manual"));
+            items.Add(new("Manual", () => ">", d => { if (d > 0) OpenManual(); }));
             items.Add(new("Smallest step", () => "", d => { if (d > 0) StepTest(); }));
-        }
-        else if (page == "Manual")
-        {
-            // fine steps where they matter
-            int[] pauses = [.. Enumerable.Range(0, 21), 25, 30, 35, 40, 45, 50, 60, 70, 80, 90, 100,
-                110, 120, 130, 140, 150, 160, 170, 180, 190, 200];
-            foreach (int speed in Camera.Speeds)
-                items.Add(Steps($"Safe pause, speed {speed}", $"manualPause{speed}", 200, pauses, " ms"));
-            items.Add(new("Run tests", () => "", d =>
-            {
-                if (d > 0) ManualTest(Array.ConvertAll(Camera.Speeds, speed => Get($"manualPause{speed}", 200)));
-            }));
         }
         else if (page == "Replay sequence")
         {

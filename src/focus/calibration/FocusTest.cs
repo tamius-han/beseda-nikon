@@ -168,6 +168,7 @@ public partial class Main
         progressPanel?.Hide();
         var results = cam.Results;
         if (results == null) { dialog.Notice("The calibration did not finish."); return; }
+        if (results.Kind == "manual") { side.ShowAutomation(); manual.Open(results); return; }
         if (results.Kind == "steps") { SaveStepResults(results); return; }
         if (resultsPage == null)
         {

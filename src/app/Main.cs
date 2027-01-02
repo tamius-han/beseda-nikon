@@ -27,6 +27,7 @@ public partial class Main : Node2D
     PlayOverlay playing;
     Button stop; // under the progress message, while a job can be stopped
     SettingsMenu settings;
+    ManualWindow manual;
     RecordOverlay recording;
     ShaderMaterial zebra;
     readonly Bindings binds = new();
@@ -82,7 +83,10 @@ public partial class Main : Node2D
         side.OpenGallery = OpenGallery;
         side.Cam = cam;
         side.TestFocus = StartFocusTest;
-        side.ManualTest = StartManualCalibration;
+        GetNode("UI").AddChild(manual = ManualWindow.Create(cam, side, StartManualCalibration));
+        GetNode("UI").MoveChild(manual, dialog.GetIndex());
+        manual.Theme = side.Theme;
+        side.OpenManual = () => { side.Toggle(); manual.Open(); };
         side.StepTest = StartStepTest;
         side.ConfirmManual = onContinue => dialog.Warn(
             "Camera and lenses often do not report reliable focus position information. Manual focus mode can therefore be [b]very[/b] unreliable, to the point of not being useful at all.",
@@ -168,7 +172,7 @@ public partial class Main : Node2D
 
     public override void _UnhandledInput(InputEvent e)
     {
-        if (settings.Visible) return;
+        if (settings.Visible || manual.Visible) return;
         DialogButtons.Track(e);
         DetectDesktopMode(e);
         if (gallery.Visible && e is InputEventJoypadMotion { Axis: JoyAxis.LeftX } motion)
@@ -674,7 +678,7 @@ public partial class Main : Node2D
 
     public override void _Process(double delta)
     {
-        if (settings.Visible) return;
+        if (settings.Visible || manual.Visible) return;
         CheckView();
         cam.WantPinpoint = testing || (!ManualFocus && (marks.Visible || stacking || side.InAutomation));
         if (gallery.Visible)
