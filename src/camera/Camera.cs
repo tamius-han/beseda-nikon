@@ -109,6 +109,23 @@ public partial class Camera
 		}
 	}
 
+	string previewLog;
+
+	// ExposureDisplayStatus: live view is as bright as the picture will be. Checked again and
+	// again, as the camera can turn it off by itself.
+	void ShowExposure()
+	{
+		var (read, value) = io.Transact(0x1015, [0xD1B0]);
+		if (read == 0x2001 && value.Length > 0 && value[0] == 1) { Log($"on"); return; }
+		var set = io.Transact(0x1016, [0xD1B0], [1]).code;
+		Log($"was {(value.Length > 0 ? value[0] : -1)} (read 0x{read:X4}), setting it: 0x{set:X4}");
+
+		void Log(string state)
+		{
+			if (state != previewLog) Godot.GD.Print($"exposure preview (D1B0): {previewLog = state}");
+		}
+	}
+
 	void Session()
 	{
 		using var t = io = Connect();
@@ -124,7 +141,7 @@ public partial class Camera
 			Ready();
 			Call(0x9201);             // start live view
 			Ready();
-			io.Transact(0x1016, [0xD1B0], [1]); // ExposureDisplayStatus: preview shows the settings
+			ShowExposure();
 			Ready();
 			// LiveViewZoomArea: width of the area the camera sends, 0 = whole frame
 			ZoomWidths = ReadProp(0xD1BD)?.Values.Where(v => v > 0).OrderByDescending(v => v).ToArray() ?? [];
@@ -156,14 +173,14 @@ public partial class Camera
 						Message = rc == 0x2001 ? "" : rc == 0xA00C ? "focus is at its limit" : $"manual focus: 0x{rc:X4}";
 					}
 				}
-				if (Environment.TickCount64 > nextRefresh) Refresh(); // also keeps the link alive
+				if (Environment.TickCount64 > nextRefresh) { if (!browsing) ShowExposure(); Refresh(); } // also keeps the link alive
 				if (!Jobs.IsEmpty) JobStep();
 				var gallery = Gallery;
 				if (gallery != null != browsing)
 				{
 					Ready();
 					if (gallery != null) { io.Transact(0x9202, []); Latest = null; }
-					else Call(0x9201);
+					else { Call(0x9201); Ready(); ShowExposure(); } // a restart can drop the preview setting
 					Ready();
 					browsing = gallery != null;
 				}

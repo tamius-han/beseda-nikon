@@ -17,12 +17,18 @@ public partial class Main
 		styled = now;
 
 		int body = side.Theme.DefaultFontSize;
-		// the side buttons: square, a large icon over the text, both following the text size
+		// the side buttons: square, the icon over the text, sized from the text
 		foreach (var button in toolPanel.GetChild(0).GetChildren().OfType<Button>())
 		{
-			button.AddThemeConstantOverride("icon_max_width", body * 5 / 2);
-			button.AddThemeConstantOverride("h_separation", body / 4);
 			button.CustomMinimumSize = new Vector2(body * 5, body * 5);
+			// above and below the icon: a quarter of its size; under the text: a quarter of the text size
+			var column = button.GetChild<VBoxContainer>(0);
+			float text = column.GetChild<Label>(1).GetCombinedMinimumSize().Y, under = body / 4f;
+			float icon = (body * 5 - text - under) / 1.5f; // icon + 2 paddings + text = the square
+			column.OffsetLeft = column.OffsetRight = 0;
+			column.OffsetTop = icon / 4;
+			column.OffsetBottom = -under;
+			column.AddThemeConstantOverride("separation", Mathf.RoundToInt(icon / 4));
 		}
 		var geo = GD.Load<Font>("res://fonts/Geo/Geo-Regular.ttf");
 		void Heading(Label label)
@@ -30,6 +36,8 @@ public partial class Main
 			label.AddThemeFontOverride("font", geo);
 			label.AddThemeFontSizeOverride("font_size", desktopUi ? body * 2 : 34);
 		}
+		// two buttons' worth of room above Sort
+		positionTools[2].CustomMinimumSize = new Vector2(0, body * 10);
 		foreach (var screen in new[] { marks, testScreen })
 		{
 			if (screen?.GetNodeOrNull<Label>("Title") is not { } title) continue;

@@ -16,6 +16,8 @@ public partial class Main
 			// in desktop mode Escape never asks about quitting
 			if (!settings.Visible && (CloseAll() || desktopUi)) GetViewport().SetInputAsHandled();
 		}
+		else if (e is InputEventScreenTouch touch) Touch(touch);
+		else if (e is InputEventScreenDrag slide) TouchDrag(slide);
 		else if (e is InputEventMouseMotion motion) Drag(motion);
 		else if (e is InputEventMouseButton button)
 		{
@@ -49,7 +51,7 @@ public partial class Main
 	static bool Over(Node node, Vector2 at)
 	{
 		if (node is Control { Visible: false }) return false;
-		if (node is PanelContainer or BaseButton && ((Control)node).GetGlobalRect().HasPoint(at)) return true;
+		if (node is PanelContainer or BaseButton or FocusPad && ((Control)node).GetGlobalRect().HasPoint(at)) return true;
 		return node.GetChildren().Any(child => Over(child, at));
 	}
 
@@ -85,6 +87,7 @@ public partial class Main
 			if (!click || Over(menu, m.Position) || Over(side, m.Position)) return false;
 			if (menu.Visible) menu.Toggle();
 			if (side.Visible) side.Toggle();
+			touchClosed = m.Device == InputEvent.DeviceIdEmulation;
 			return true; // closing is all this click does
 		}
 		if (marks.Visible)
@@ -96,6 +99,7 @@ public partial class Main
 				return true;
 			}
 		}
+		if (focusPad.Visible && Over(focusPad, m.Position)) return false; // it handles its own
 		if (stacking || testing) return false;
 
 		if (button is MouseButton.WheelUp or MouseButton.WheelDown)
@@ -107,24 +111,39 @@ public partial class Main
 			return true;
 		}
 		if (button == MouseButton.Middle) { dragging = zoom > 0; return dragging; }
-		if (!click || !havePoint || view.Texture == null || shownCrop.X <= 0) return false;
+		// touches are handled as touches (Touch.cs), not as the clicks made up for them
+		if (!click || m.Device == InputEvent.DeviceIdEmulation) return false;
+		return MoveFocus(m.Position, button == MouseButton.Left && side.Get("clickFocus", 0) == 0);
+	}
+
+	// false if the position is not on the picture
+	bool MoveFocus(Vector2 at, bool focus)
+	{
+		if (!havePoint || view.Texture == null || shownCrop.X <= 0) return false;
 
 		// through the picture's own transform, so rotation and mirroring are covered
-		var offset = view.ToLocal(m.Position) / shownCrop;
+		var offset = view.ToLocal(at) / shownCrop;
 		if (Math.Abs(offset.X) > 0.5f || Math.Abs(offset.Y) > 0.5f) return false;
 		point = (shownMiddle + offset * Area()).Clamp(Vector2.Zero, whole - Vector2.One);
 		look = ClampView(look);
 		panned = false;
-		if (button == MouseButton.Left && side.Get("clickFocus", 0) == 0) TryAutofocus();
+		if (focus) TryAutofocus();
 		return true;
+	}
+
+	// drag the picture from one place on the screen to another; the focus point stays
+	void Pan(Vector2 from, Vector2 to)
+	{
+		if (shownCrop.X <= 0) return;
+		var moved = (view.ToLocal(to) - view.ToLocal(from)) / shownCrop * Area();
+		look = ClampView(look - moved);
+		panned = true;
 	}
 
 	void Drag(InputEventMouseMotion m)
 	{
-		if (!dragging || zoom == 0 || shownCrop.X <= 0 || (m.ButtonMask & MouseButtonMask.Middle) == 0) return;
-		var moved = (view.ToLocal(m.Position) - view.ToLocal(m.Position - m.Relative)) / shownCrop * Area();
-		look = ClampView(look - moved); // the picture follows the mouse, the focus point stays
-		panned = true;
+		if (!dragging || zoom == 0 || (m.ButtonMask & MouseButtonMask.Middle) == 0) return;
+		Pan(m.Position - m.Relative, m.Position);
 		GetViewport().SetInputAsHandled();
 	}
 }
