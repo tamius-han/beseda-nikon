@@ -15,6 +15,9 @@ public partial class FocusMarks : Control
     public SideMenu Side;                      // styles, text size and saved settings
     public Action Picked, SortAsked, ClearAsked;
     public bool Manual;
+    public bool Desktop;  // mouse buttons on the list
+    public float Inset;   // width of the panel at the left edge
+    public Action AddAsked;
     public int Range, LensAt = -1;             // for the manual bar
     PanelContainer list, options, sub;
     VBoxContainer listRows, optionRows, subRows;
@@ -82,6 +85,17 @@ public partial class FocusMarks : Control
         return pair;
     }
 
+    Button IconButton(string icon, string hint, Action pressed)
+    {
+        var button = new Button { Icon = GD.Load<Texture2D>($"res://img/material/{icon}.svg"), TooltipText = hint,
+            Flat = true, ExpandIcon = true, FocusMode = FocusModeEnum.None, IconAlignment = HorizontalAlignment.Center };
+        float size = Side.Theme.DefaultFontSize * 1.4f;
+        button.CustomMinimumSize = new Vector2(size, size);
+        // deferred: the rows are rebuilt
+        button.Pressed += () => Callable.From(() => { pressed(); Refresh(); }).CallDeferred();
+        return button;
+    }
+
     static void Empty(VBoxContainer box)
     {
         foreach (var child in box.GetChildren()) { box.RemoveChild(child); child.QueueFree(); }
@@ -103,10 +117,26 @@ public partial class FocusMarks : Control
         {
             var m = Marks[i];
             var value = (Manual ? $"focus {m.Steps}  " : "") + (m.Order > 0 ? $"(#{m.Order})" : "");
-            Row(listRows, $"{m.Letter}", value, i == selected,
+            var pair = Row(listRows, $"{m.Letter}", value, i == selected,
                 () => { selected = i; Refresh(); Picked?.Invoke(); });
+            if (!Desktop) continue;
+            int mine = i;
+            pair.AddChild(IconButton("schedule", "Focus pull", () => { selected = mine; TogglePull(); }));
+            pair.AddChild(IconButton("delete", "Remove", () => { selected = mine; Delete(); }));
         }
         if (Marks.Count == 0) Row(listRows, "None yet", "", false, null);
+        if (Desktop)
+        {
+            listRows.AddChild(new Label { Text = "...", HorizontalAlignment = HorizontalAlignment.Center, Modulate = new Color(1, 1, 1, 0.35f) });
+            var add = IconButton("add", "Add position", () => AddAsked?.Invoke());
+            add.Text = "Add";
+            // an expanded icon is drawn over the text: give it a fixed width and its own space
+            add.ExpandIcon = false;
+            add.IconAlignment = HorizontalAlignment.Left;
+            add.AddThemeConstantOverride("icon_max_width", Side.Theme.DefaultFontSize);
+            add.AddThemeConstantOverride("h_separation", Side.Theme.DefaultFontSize / 2);
+            listRows.AddChild(add);
+        }
 
         Empty(optionRows);
         var names = OptionNames;
@@ -360,9 +390,9 @@ public partial class FocusMarks : Control
     {
         var panels = GetNode<Control>("Panels");
         var size = panels.GetCombinedMinimumSize();
-        var usual = new Rect2(12, 200, size);
+        var usual = new Rect2(12 + Inset, 200, size);
         bool covered = !InOptions && !InPull && box is { } b && usual.Intersects(b);
-        panels.Position = new Vector2(covered ? Size.X - 12 - size.X : 12, 200);
+        panels.Position = new Vector2(covered ? Size.X - 12 - size.X : 12 + Inset, 200);
     }
 
     public void Place(Func<Vector2, Vector2?> project)

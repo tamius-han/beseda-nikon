@@ -10,6 +10,7 @@ public partial class SideMenu : HBoxContainer
         public bool Disabled { get; init; } // greyed out
         public Func<Color> Tint { get; init; } // colour of the value
         public Func<Choices> Values { get; init; } // set when there is a list to pick from
+        public string Sub { get; init; }           // the submenu this row opens
     }
     public Bindings Binds;
     public Camera Cam; // for the lens profiles
@@ -32,6 +33,10 @@ public partial class SideMenu : HBoxContainer
     PanelContainer panelTemplate;
     [Export] public StyleBox Normal, Selected; // same look as the shooting menu
     double wait;
+    public Func<bool> Desktop; // menus of their own in the top bar, mouse behaviour
+    public Action<int> Ghost;  // off, from file, from camera
+    float left = 12;
+    public string Root => Visible && pages.Count > 0 ? pages[0].Name : null;
 
     ValuePicker picker;
 
@@ -124,6 +129,7 @@ public partial class SideMenu : HBoxContainer
     public void Toggle()
     {
         Visible = !Visible;
+        left = 12;
         picker.Close();
         while (pages.Count > 0) Close();
         if (Visible) Open("Menu");
@@ -136,9 +142,20 @@ public partial class SideMenu : HBoxContainer
     // reopen the menu on one of the main page's entries
     public void ShowPage(string name)
     {
+        if (Desktop()) { OpenRoot(name, left); return; }
         if (Visible) Toggle();
         Toggle();
         pages[0].Row = pages[0].Items.FindIndex(i => i.Name == name);
+        Open(name);
+    }
+
+    // one page as a menu of its own, under its button
+    public void OpenRoot(string name, float x)
+    {
+        picker.Close();
+        while (pages.Count > 0) Close();
+        Visible = true;
+        left = x;
         Open(name);
     }
 
@@ -159,7 +176,7 @@ public partial class SideMenu : HBoxContainer
     }
 
     static string Arrows(string v) => $"<  {v}  >";
-    Item Link(string name) => new(name, () => ">", d => { if (d > 0) Open(name); });
+    Item Link(string name) => new(name, () => ">", d => { if (d > 0) Open(name); }) { Sub = name };
 
     Item Choice(string name, string key, int fallback, string off, string on) =>
         new(name, () => Arrows(Get(key, fallback) == 1 ? on : off), d => Set("ui", key, 1 - Get(key, fallback)));
@@ -221,10 +238,13 @@ public partial class SideMenu : HBoxContainer
             items.Add(new("Rotation", () => Arrows(turns[Turned()]),
                 d => Set("ui", "rotation", stored[Mathf.PosMod(Turned() + d, stored.Length)]))
                 { Values = () => new(turns, Turned(), i => Set("ui", "rotation", stored[i])) });
-            string[] timers = { "Off", "2 s", "5 s", "10 s", "20 s" };
-            items.Add(new("Countdown", () => Arrows(timers[Get("countdown", 0)]),
-                d => Set("ui", "countdown", Mathf.PosMod(Get("countdown", 0) + d, timers.Length)))
-                { Values = () => Named("countdown", Get("countdown", 0), timers) });
+            if (!Desktop()) // the bottom bar has the timer
+            {
+                string[] timers = { "Off", "2 s", "5 s", "10 s", "20 s" };
+                items.Add(new("Countdown", () => Arrows(timers[Get("countdown", 0)]),
+                    d => Set("ui", "countdown", Mathf.PosMod(Get("countdown", 0) + d, timers.Length)))
+                    { Values = () => Named("countdown", Get("countdown", 0), timers) });
+            }
             items.Add(CameraRow("Mode", 0xD1A6, v => v == 1 ? "Video" : "Photo"));
             items.Add(CameraRow("Exposure mode", 0x500E, InfoOverlay.ModeName));
             string[] controls = { "Exclusive", "Camera" };
@@ -235,7 +255,8 @@ public partial class SideMenu : HBoxContainer
             items.Add(new("Mirror", () => Arrows(mirrors[Get("mirror", 0)]),
                 d => Set("ui", "mirror", Mathf.PosMod(Get("mirror", 0) + d, 4)))
                 { Values = () => Named("mirror", Get("mirror", 0), mirrors) });
-            foreach (var p in new[] { "Overlays", "Multiple exposure", "Focus automation" }) items.Add(Link(p));
+            if (!Desktop()) // in desktop mode these are in the top bar
+                foreach (var p in new[] { "Overlays", "Multiple exposure", "Focus automation" }) items.Add(Link(p));
             items.Add(new("Gallery", () => "", d => { if (d > 0) OpenGallery?.Invoke(); }));
             items.Add(new("Devices", () => "", d => { if (d > 0) OpenDevices?.Invoke(); }));
         }
@@ -250,6 +271,8 @@ public partial class SideMenu : HBoxContainer
                 d => Set("ui", "guide", Mathf.PosMod(Guide() + d, GuideOverlay.Guides.Length)))
                 { Values = () => Named("guide", Guide(), GuideOverlay.Guides) });
             items.Add(Link("Safe zones"));
+            items.Add(new("Ghost image", () => ">", d => { })
+                { Values = () => new(["Off", "From file...", "From camera..."], 0, i => Ghost(i)) });
         }
         else if (page == "Safe zones")
         {
@@ -283,26 +306,29 @@ public partial class SideMenu : HBoxContainer
                 d => Set("ui", "shotOrder", Mathf.PosMod(Get("shotOrder", 0) + d, 3)))
                 { Values = () => Named("shotOrder", Get("shotOrder", 0), orders) });
             items.Add(new("Shoot all positions", () => "", d => { if (d > 0 && !few && MarksValid()) Shoot(); }) { Disabled = few });
-            items.Add(new("Replay sequence", () => ">", d => { if (d > 0 && !few) Open("Replay sequence"); }) { Disabled = few });
+            items.Add(new("Replay sequence", () => ">", d => { if (d > 0 && !few) Open("Replay sequence"); }) { Disabled = few, Sub = "Replay sequence" });
         }
         else if (page == "Multiple exposure") BracketPage(items);
         else if (page == "Lens profile") ProfilePage(items);
         else if (page == "More profiles")
         {
             foreach (var camera in Camera.ProfileCameras())
-                items.Add(new(camera, () => ">", d => { if (d > 0) Open("camera:" + camera); }));
+                items.Add(new(camera, () => ">", d => { if (d > 0) Open("camera:" + camera); }) { Sub = "camera:" + camera });
         }
         else if (page.StartsWith("camera:"))
         {
             var camera = page["camera:".Length..];
             foreach (var lens in Camera.ProfileLenses(camera))
+            {
+                var profiles = Camera.LensProfiles(camera, lens);
                 items.Add(new(LensTitle(lens), () => ">", d =>
                 {
                     if (d <= 0) return;
                     var found = Camera.LensProfiles(camera, lens);
                     if (found.Count == 1) Use(found[0].Path); // nothing to choose between
                     else Open($"lens:{camera}|{lens}");
-                }));
+                }) { Sub = profiles.Count == 1 ? null : $"lens:{camera}|{lens}" });
+            }
         }
         else if (page.StartsWith("lens:"))
         {
@@ -350,18 +376,24 @@ public partial class SideMenu : HBoxContainer
             int index = i;
             line.GuiInput += e =>
             {
-                if (pages[^1] != opened) return; // only the newest panel takes the mouse
+                bool move = e is InputEventMouseMotion;
                 bool click = e is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left };
-                // moving over a row opens its values
-                if (e is InputEventMouseMotion && (opened.Row != index || !picker.IsOpen))
+                int level = pages.IndexOf(opened);
+                if (!(move || click) || level < 0) return;
+                var item = opened.Items[index];
+                if (level < pages.Count - 1)
                 {
-                    opened.Row = index;
-                    OpenValues();
+                    // only desktop mode lets the mouse go back to a parent menu
+                    if (!Desktop()) return;
+                    if (item.Sub != null && pages[level + 1].Name == item.Sub) return; // its own submenu stays
+                    while (pages.Count > level + 1) Close();
                 }
-                if (!click) return;
+                else if (move && opened.Row == index && picker.IsOpen) return;
                 opened.Row = index;
-                if (opened.Items[index].Values != null) OpenValues();
-                else { picker.Close(); Change(1); }
+                // moving over a row opens its submenu or its values
+                if (item.Sub != null && !item.Disabled) { picker.Close(); Open(item.Sub); }
+                else if (item.Values != null) OpenValues();
+                else { picker.Close(); if (click) Change(1); }
             };
             line.Show();
             list.AddChild(line);
@@ -381,7 +413,7 @@ public partial class SideMenu : HBoxContainer
             found.Insert(0, new(active, $"{Camera.ProfileName(active)} (other lens)"));
         foreach (var profile in found) items.Add(ProfileRow(profile));
         if (found.Count == 0) items.Add(new("No profiles for this lens", () => "", d => { }) { Disabled = true });
-        items.Add(new("More", () => ">", d => { if (d > 0) Open("More profiles"); }));
+        items.Add(new("More", () => ">", d => { if (d > 0) Open("More profiles"); }) { Sub = "More profiles" });
     }
 
     Item ProfileRow(Profile profile) =>
@@ -440,7 +472,7 @@ public partial class SideMenu : HBoxContainer
             }
             else if (v.X < 0 || !IsAction(page)) Change(Math.Sign(v.X));
         }
-        Position = new Vector2(Math.Min(12, GetViewportRect().Size.X - Size.X - 12), Position.Y);
+        Position = new Vector2(Math.Min(left, GetViewportRect().Size.X - Size.X - 12), Position.Y);
         foreach (var open in pages)
         {
             // a list too long for the screen shows a window that follows the chosen row

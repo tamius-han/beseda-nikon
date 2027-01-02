@@ -7,20 +7,21 @@ public partial class BottomBar : PanelContainer
 {
 	Menu menu;
 	Camera cam;
+	SideMenu side; // keeps the timer setting
+	static readonly string[] Timers = { "Off", "2 s", "5 s", "10 s", "20 s" };
 	Control area, meter;
 	HBoxContainer cells;
 	ValuePicker picker;
 	readonly List<(PanelContainer Cell, Label Title, Label Value)> shown = new();
 	int open = -1;  // camera row whose list is open; -1 none or another list
 	Rect2 anchor;   // what the open list belongs to
-	bool above;
 	ulong wheelAt;
 
 	public bool ListOpen => picker.IsOpen;
 
-	public static BottomBar Create(Menu menu, Camera cam, Theme theme)
+	public static BottomBar Create(Menu menu, Camera cam, SideMenu side, Theme theme)
 	{
-		var bar = new BottomBar { menu = menu, cam = cam, Theme = theme };
+		var bar = new BottomBar { menu = menu, cam = cam, side = side, Theme = theme };
 		bar.SetAnchorsAndOffsetsPreset(LayoutPreset.BottomWide);
 		bar.GrowVertical = GrowDirection.Begin;
 		var back = new StyleBoxFlat { BgColor = new Color(0.12f, 0.12f, 0.12f) };
@@ -32,13 +33,12 @@ public partial class BottomBar : PanelContainer
 		bar.meter.Draw += bar.DrawMeter;
 		var chosen = new StyleBoxFlat { BgColor = new Color(0.2f, 0.4f, 0.8f) };
 		bar.picker = ValuePicker.Create(bar, back, new StyleBoxFlat { BgColor = Colors.Transparent }, chosen);
-		for (int i = 0; i < Menu.Count; i++) bar.AddCell(i);
+		for (int i = 0; i <= Menu.Count; i++) bar.AddCell(i); // the last one is the timer
 		return bar;
 	}
 
 	void AddCell(int row)
 	{
-		if (row > 0)
 		{
 			// two units wide: a hairline disappears when the interface is scaled down
 			var line = new VSeparator();
@@ -63,31 +63,32 @@ public partial class BottomBar : PanelContainer
 			{
 				bool again = open == row && picker.IsOpen;
 				CloseList();
-				if (!again && menu.ValuesOf(row) is { } choices) { Open(Menu.Title(row), choices, cell.GetGlobalRect(), true); open = row; }
+				if (!again && ChoicesOf(row) is { } choices) { Open(TitleOf(row), choices, cell.GetGlobalRect()); open = row; }
 			}
-			else if (m.ButtonIndex == MouseButton.Right) { CloseList(); menu.ResetValue(row); }
+			else if (m.ButtonIndex == MouseButton.Right) { CloseList(); if (row == Menu.Count) side.Store("countdown", 0); else menu.ResetValue(row); }
 			else if (m.ButtonIndex is MouseButton.WheelUp or MouseButton.WheelDown && Time.GetTicksMsec() - wheelAt > 60)
 			{
 				CloseList();
 				wheelAt = Time.GetTicksMsec();
-				menu.ChangeValue(row, m.ButtonIndex == MouseButton.WheelUp ? 1 : -1);
+				int by = m.ButtonIndex == MouseButton.WheelUp ? 1 : -1;
+				if (row == Menu.Count) side.Store("countdown", Math.Clamp(side.Get("countdown", 0) + by, 0, Timers.Length - 1));
+				else menu.ChangeValue(row, by);
 			}
 			cell.AcceptEvent();
 		};
 	}
 
-	void Open(string name, Choices choices, Rect2 from, bool over)
+	static string TitleOf(int row) => row == Menu.Count ? "Timer" : Menu.Title(row);
+
+	Choices ChoicesOf(int row) => row == Menu.Count
+		? new(Timers, side.Get("countdown", 0), i => side.Store("countdown", i))
+		: menu.ValuesOf(row);
+
+	void Open(string name, Choices choices, Rect2 from)
 	{
-		(anchor, above) = (from, over);
+		anchor = from;
 		picker.Theme = Theme;
 		picker.Open(name, choices);
-	}
-
-	// a list for a button elsewhere, under it
-	public void OpenBelow(string name, Choices choices, Rect2 from)
-	{
-		CloseList();
-		Open(name, choices, from, false);
 	}
 
 	public void CloseList()
@@ -98,7 +99,6 @@ public partial class BottomBar : PanelContainer
 
 	public override void _Process(double delta)
 	{
-		// the list below the top bar is a child, so the bar must be there to show it
 		if (!Visible) return;
 		int size = Theme.DefaultFontSize;
 		for (int i = 0; i < shown.Count; i++)
@@ -106,9 +106,9 @@ public partial class BottomBar : PanelContainer
 			var (cell, title, value) = shown[i];
 			// small capitals are faked: capitals at three quarters of the size
 			title.AddThemeFontSizeOverride("font_size", Mathf.RoundToInt(size * 0.75f));
-			title.Text = Menu.Title(i).ToUpperInvariant();
-			value.Text = menu.Text(i);
-			value.Modulate = menu.Enabled(i) ? Colors.White : new Color(0.45f, 0.45f, 0.45f);
+			title.Text = TitleOf(i).ToUpperInvariant();
+			value.Text = i == Menu.Count ? Timers[side.Get("countdown", 0)] : menu.Text(i);
+			value.Modulate = i == Menu.Count || menu.Enabled(i) ? Colors.White : new Color(0.45f, 0.45f, 0.45f);
 			cell.CustomMinimumSize = new Vector2(size * 5, 0);
 		}
 		cells.Size = cells.GetCombinedMinimumSize();
@@ -120,10 +120,10 @@ public partial class BottomBar : PanelContainer
 		if (!picker.IsOpen) return;
 		if (open >= 0)
 		{
-			if (menu.ValuesOf(open) is { } choices) picker.Sync(choices);
+			if (ChoicesOf(open) is { } choices) picker.Sync(choices);
 			else { CloseList(); return; }
 		}
-		picker.Place(anchor, above);
+		picker.Place(anchor, true);
 	}
 
 	// -3 .. +3 stops in thirds around x = 0

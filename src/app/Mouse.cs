@@ -59,9 +59,14 @@ public partial class Main
 		if (settings.Visible || devices.Visible || dialog.Visible || resultsPage is { Visible: true }) return false;
 		if (BarHeight > 0 && m.Position.Y <= BarHeight) return false;
 		var button = m.ButtonIndex;
+		if (toolPanel.Visible && Over(toolPanel, m.Position) && !side.Visible) return false;
 		if (bottomBar.Visible)
 		{
-			if (Over(bottomBar, m.Position)) return false;
+			if (Over(bottomBar, m.Position))
+			{
+				if (side.Visible && button is MouseButton.Left or MouseButton.Right) side.Toggle();
+				return false;
+			}
 			if (bottomBar.ListOpen && button is MouseButton.Left or MouseButton.Right) { bottomBar.CloseList(); return true; }
 		}
 		if (gallery.Visible)

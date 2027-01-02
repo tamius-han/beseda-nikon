@@ -14,27 +14,49 @@ public partial class Main
 	bool? fullScreen;
 
 	BottomBar bottomBar;
+	PanelContainer toolPanel;
+	float SideWidth => toolPanel.Visible ? toolPanel.Size.X : 0;
 	float BottomHeight => bottomBar.Visible ? bottomBar.Size.Y : 0;
 	float BarHeight => desktopUi ? menuBar.Size.Y : 0;
 
 	void SetupDisplay()
 	{
-		GD.Print("UI revision 8"); // tells an old build from a new one
+		GD.Print("UI revision 12"); // tells an old build from a new one
 		var ui = GetNode("UI");
 		menuBar = new PanelContainer { Theme = side.Theme };
 		menuBar.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.TopWide);
 		menuBar.AddThemeStyleboxOverride("panel", new StyleBoxFlat { BgColor = new Color(0.12f, 0.12f, 0.12f) });
 		var row = new HBoxContainer();
 		menuBar.AddChild(row);
-		foreach (var name in new[] { "View", "Gallery", "Settings", "Ghost image" })
+		foreach (var name in new[] { "View", "Overlays", "Multiple exposure", "Focus automation", "Gallery", "Settings" })
 		{
 			var b = new Button { Text = name, Flat = true, FocusMode = Control.FocusModeEnum.None };
-			if (name == "Ghost image") b.Pressed += () => bottomBar.OpenBelow(name,
-				new(["Off", "From file...", "From camera..."], 0, i => menu.Ghost(i)), b.GetGlobalRect());
-			else b.Pressed += () => { bottomBar.CloseList(); FromBar(name); };
+			b.Pressed += () => { bottomBar.CloseList(); FromBar(name, b.Position.X); };
+			// the menus also open when pointed at
+			if (name is not ("Gallery" or "Settings"))
+				b.MouseEntered += () => { if (!gallery.Visible && !settings.Visible) { bottomBar.CloseList(); FromBar(name, b.Position.X); } };
 			row.AddChild(b);
 		}
-		bottomBar = BottomBar.Create(menu, cam, side.Theme);
+		side.Desktop = () => desktopUi;
+		side.Ghost = i => menu.Ghost(i);
+		bottomBar = BottomBar.Create(menu, cam, side, side.Theme);
+		// Focus and shoot: a column left of the picture, between the two bars
+		toolPanel = new PanelContainer { Theme = side.Theme };
+		toolPanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.LeftWide);
+		toolPanel.AddThemeStyleboxOverride("panel", new StyleBoxFlat { BgColor = new Color(0.12f, 0.12f, 0.12f) });
+		var tools = new VBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+		toolPanel.AddChild(tools);
+		foreach (var (name, icon, act) in new (string, string, System.Action)[] { ("Focus", "center_focus_strong", TryAutofocus),
+			("Capture", "add_a_photo", () => { if (!stacking && !testing) TakeShot(); }) })
+		{
+			var button = new Button { Text = name, FocusMode = Control.FocusModeEnum.None,
+				Icon = GD.Load<Texture2D>($"res://img/material/{icon}.svg"), IconAlignment = HorizontalAlignment.Center, VerticalIconAlignment = VerticalAlignment.Top };
+			button.Pressed += () => { bottomBar.CloseList(); act(); };
+			tools.AddChild(button);
+		}
+		ui.AddChild(toolPanel);
+		ui.MoveChild(toolPanel, 1);
+		marks.AddAsked = SavePosition;
 		ui.AddChild(bottomBar);
 		ui.MoveChild(bottomBar, dialog.GetIndex());
 		ui.AddChild(menuBar); // over the settings screen, so it can be closed from here
@@ -89,21 +111,27 @@ public partial class Main
 		bool controls = menuBar.Visible && !settings.Visible && !gallery.Visible && !testing;
 		if (!controls) bottomBar.CloseList();
 		bottomBar.Visible = controls;
+		toolPanel.Visible = controls && !marks.Visible;
+		toolPanel.OffsetTop = BarHeight;
+		toolPanel.OffsetBottom = -BottomHeight;
+		(marks.Desktop, marks.Inset) = (desktopUi, SideWidth);
+		StyleScreens();
 		if (desktopUi && menu.Visible) menu.Toggle(); // the bar takes its place
 	}
 
-	void FromBar(string name)
+	void FromBar(string name, float x)
 	{
 		if (dialog.Visible || stacking || testing || resultsPage is { Visible: true }) return;
 		bool wasGallery = gallery.Visible, wasSettings = settings.Visible;
 		if (wasGallery) { gallery.Close(); LeftGallery(); }
 		if (wasSettings) settings.Hide();
 		if (name == "Gallery" && wasGallery || name == "Settings" && wasSettings) return;
-		if (name == "View")
+		if (name is not ("Gallery" or "Settings"))
 		{
 			if (marks.Visible) return;
 			if (menu.Visible) menu.Toggle();
-			side.Toggle();
+			var root = name == "View" ? "Menu" : name;
+			if (side.Root != root) side.OpenRoot(root, x);
 		}
 		else if (name == "Gallery") OpenGallery();
 		else

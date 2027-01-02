@@ -47,10 +47,10 @@ project/assembly_name="Z50Remote"
 
 enabled=PackedStringArray("res://addons/button_prompts_for_godot/plugin.cfg")
 
-[gui]
-
-theme/custom_font="res://fonts/Archivo_Narrow/ArchivoNarrow-VariableFont_wght.ttf"
-
 [rendering]
 
 environment/defaults/default_clear_color=Color(0, 0, 0, 1)
+
+[gui]
+
+theme/custom_font="res://fonts/Archivo_Narrow/ArchivoNarrow-VariableFont_wght.ttf"

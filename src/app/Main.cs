@@ -303,21 +303,24 @@ public partial class Main : Node2D
 			if (menu.Visible) menu.Auto();
 			else ToggleLock();
 		}
-		if (a == "shoot" && (cam.VideoMode || cam.Recording != null))
-		{
-			cam.Commands.Enqueue((a, [])); // starts or stops recording
-			return;
-		}
 		if (a == "shoot")
 		{
-			cam.Commands.Enqueue((a, []));
-			if (menu.ResetAfterShot) { zoom = 0; point = look = whole / 2; }
-			lastSent = -Vector2.One;
-			cam.Commands.Enqueue(("zoom", [(uint)zoom])); // the camera may drop zoom on capture
+			TakeShot();
+			if (cam.VideoMode || cam.Recording != null) return;
 		}
 		if (a == "af") TryAutofocus();
 		if (a == "center") point = look = whole / 2;
 		if (a is "in" or "out") Zoom(a == "in" ? 1 : -1);
+	}
+
+	// a photo, or the start or end of a recording
+	void TakeShot()
+	{
+		cam.Commands.Enqueue(("shoot", []));
+		if (cam.VideoMode || cam.Recording != null) return;
+		if (menu.ResetAfterShot) { zoom = 0; point = look = whole / 2; }
+		lastSent = -Vector2.One;
+		cam.Commands.Enqueue(("zoom", [(uint)zoom])); // the camera may drop zoom on capture
 	}
 
 	void Zoom(int by)
@@ -761,7 +764,7 @@ public partial class Main : Node2D
 		int gap = side.Get("overlayPad", side.Get("overlaySize", 32) / 2);
 		// it is drawn over the test results, so it is put away while they show
 		histogram.Visible = side.Get("histogram", 0) == 1 && !testing && resultsPage is not { Visible: true };
-		histogram.Position = new Vector2(corner % 2 == 0 ? free.X : 12,
+		histogram.Position = new Vector2(corner % 2 == 0 ? free.X : 12 + SideWidth,
 			!shared ? (corner < 2 ? free.Y : 60 + BarHeight)
 			: corner < 2 ? GetViewportRect().Size.Y - info.Block - 2 * gap - 100 - BottomHeight : info.Block + 2 * gap + BarHeight);
 		info.Visible = !desktopUi && !testing && !menu.Visible && side.Get("info", 1) == 1;
@@ -860,8 +863,8 @@ public partial class Main : Node2D
 		}
 		view.RegionEnabled = digital;
 		view.RegionRect = crop;
-		var screen = GetViewportRect().Size - new Vector2(0, BarHeight + BottomHeight); // between the bars
-		var below = new Vector2(0, BarHeight);
+		var screen = GetViewportRect().Size - new Vector2(SideWidth, BarHeight + BottomHeight); // inside the bars
+		var below = new Vector2(SideWidth, BarHeight);
 		bool sideways = Math.Abs(rot) == 90;
 		var turned = sideways ? new Vector2(crop.Size.Y, crop.Size.X) : crop.Size;
 		float scale = Math.Min(screen.X / turned.X, screen.Y / turned.Y);
