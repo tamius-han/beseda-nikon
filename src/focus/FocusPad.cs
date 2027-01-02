@@ -16,22 +16,21 @@ public partial class FocusPad : Control
 	bool tall, dragging; // tall = the slider stands upright
 	float push;          // -1 far .. +1 near
 	float scrolled;      // lens steps asked for and not yet sent, + = nearer
-	bool? iconsTall;
 
 	public static FocusPad Create(Camera cam, Func<bool> busy)
 	{
 		var pad = new FocusPad { cam = cam, busy = busy, Visible = false };
 		pad.buttons = Buttons.Select(n =>
 		{
-			var b = new Button { FocusMode = FocusModeEnum.None, ExpandIcon = true, IconAlignment = HorizontalAlignment.Center,
+			var b = new Button { FocusMode = FocusModeEnum.None,
 				TooltipText = $"{(n < 0 ? "Farther" : "Nearer")} {Math.Abs(n)}" };
 			b.Pressed += () => pad.Queue(n * Step);
+			b.Draw += () => pad.DrawChevrons(b, Math.Abs(n) / 2 + 1, n < 0);
 			// round and solid over the picture
 			foreach (var (state, shade) in new[] { ("normal", 0.16f), ("hover", 0.28f), ("pressed", 0.42f) })
 			{
 				var circle = new StyleBoxFlat { BgColor = new Color(shade, shade, shade) };
 				circle.SetCornerRadiusAll(1000);
-				circle.SetContentMarginAll(6);
 				b.AddThemeStyleboxOverride(state, circle);
 			}
 			pad.AddChild(b);
@@ -58,28 +57,26 @@ public partial class FocusPad : Control
 			float at = start + i * round * 1.25f, beside = gap + (large - round) / 2;
 			buttons[i].Position = tall ? new Vector2(beside, at) : new Vector2(at, beside);
 			buttons[i].Size = new Vector2(round, round);
-			// room between the chevrons and the rim
-			foreach (var state in new[] { "normal", "hover", "pressed" })
-				((StyleBoxFlat)buttons[i].GetThemeStylebox(state)).SetContentMarginAll(round * 0.18f);
-		}
-		if (iconsTall != tall)
-		{
-			iconsTall = tall;
-			for (int i = 0; i < buttons.Length; i++) buttons[i].Icon = Chevrons(Math.Abs(Buttons[i]) / 2 + 1, Buttons[i] < 0);
+			buttons[i].QueueRedraw();
 		}
 		QueueRedraw();
 	}
 
-	// one to three chevrons pointing up or left (farther), else down or right
-	Texture2D Chevrons(int count, bool far)
+	// one to three chevrons pointing up or left (farther), else down or right. Drawn straight
+	// onto the button, as an icon would be rounded to whole pixels and sit off centre.
+	void DrawChevrons(Button button, int count, bool far)
 	{
-		int turn = tall ? (far ? 0 : 180) : (far ? 270 : 90);
-		var paths = string.Concat(Enumerable.Range(0, count).Select(i =>
-			$"<path d='M14 {39 + i * 14 - (count - 1) * 7}l18 -14l18 14'/>"));
-		var image = new Image();
-		image.LoadSvgFromString("<svg xmlns='http://www.w3.org/2000/svg' width='64' height='64'>"
-			+ $"<g transform='rotate({turn} 32 32)' fill='none' stroke='white' stroke-width='6'>{paths}</g></svg>", 2);
-		return ImageTexture.CreateFromImage(image);
+		float size = button.Size.X, depth = size * 0.14f, half = size * 0.18f;
+		var point = (tall ? Vector2.Down : Vector2.Right) * (far ? -1 : 1); // where the tips point
+		var across = new Vector2(point.Y, point.X);
+		// the thin tip makes its side look emptier, so lean that way a little
+		var centre = button.Size / 2 + point * depth * 0.14f;
+		for (int i = 0; i < count; i++)
+		{
+			var tip = centre + point * (depth / 2 + (i - (count - 1) / 2f) * depth);
+			var back = tip - point * depth;
+			button.DrawPolyline([back + across * half, tip, back - across * half], Colors.White, size * 0.06f, true);
+		}
 	}
 
 	void Queue(float steps) => scrolled = Math.Clamp(scrolled + steps, -Most, Most);

@@ -45,7 +45,7 @@ public partial class Main
 
 	void SetupDisplay()
 	{
-		GD.Print("UI revision 19"); // tells an old build from a new one
+		GD.Print("UI revision 20"); // tells an old build from a new one
 		var ui = GetNode("UI");
 		menuBar = new PanelContainer { Theme = side.Theme };
 		menuBar.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.TopWide);
